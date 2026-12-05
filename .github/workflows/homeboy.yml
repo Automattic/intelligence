@@ -1,0 +1,154 @@
+name: Homeboy
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: homeboy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  homeboy:
+    name: Homeboy (${{ matrix.command }})
+    # Fork pull requests get no repository secrets, so Homeboy runs only for
+    # branches in this repository. Standalone and core tests still run on forks.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        command: [review lint]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout Docs Agent producer
+        uses: actions/checkout@v4
+        with:
+          repository: Automattic/docs-agent
+          ref: 37d2c49251bc402852d301d9d5b42a105413f13e
+          path: .docs-agent-producer
+
+      - name: Checkout WP Codebox producer
+        uses: actions/checkout@v4
+        with:
+          repository: Automattic/wp-codebox
+          ref: v0.12.23
+          path: .wp-codebox-producer
+
+      - name: Validate Docs Agent workflow contract
+        run: php tests/docs-agent-native-workflow-contract.php .docs-agent-producer .wp-codebox-producer
+
+      - name: Lint Docs Agent workflow
+        uses: docker://rhysd/actionlint:1.7.7
+        with:
+          args: .github/workflows/docs-agent.yml
+
+      - name: Install Composer dependencies
+        run: composer install --no-dev --prefer-dist --classmap-authoritative --no-interaction
+
+      - name: Generate app token
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        continue-on-error: true
+        with:
+          app-id: ${{ secrets.HOMEBOY_APP_ID }}
+          private-key: ${{ secrets.HOMEBOY_APP_PRIVATE_KEY }}
+
+      - name: Run Homeboy ${{ matrix.command }}
+        uses: Extra-Chill/homeboy-action@v2
+        with:
+          commands: ${{ matrix.command }}
+          app-token: ${{ steps.app-token.outputs.token || '' }}
+
+  # Homeboy's test artifact materialization is tracked upstream in Homeboy.
+  # This repository-native gate preserves manifest coverage until that owning
+  # layer can resume providing complete failure evidence.
+  standalone-tests:
+    name: Standalone tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The manifest declares tests that need a cross-plugin checkout, so this
+      # fallback gate resolves the same declaration the test runner does rather
+      # than skipping those entries. The revision lives only in homeboy.json.
+      - name: Resolve declared Agents API revision
+        id: agents-api
+        run: |
+          revision="$(jq -r '
+            .extensions.wordpress.settings.validation_dependencies[]
+            | select(.plugin_slug == "agents-api")
+            | .revision
+          ' homeboy.json)"
+          if [ -z "$revision" ] || [ "$revision" = "null" ]; then
+            echo "homeboy.json must declare an agents-api validation dependency revision" >&2
+            exit 1
+          fi
+          echo "revision=${revision}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: Automattic/agents-api
+          ref: ${{ steps.agents-api.outputs.revision }}
+          path: .homeboy-dependencies/agents-api
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+      - run: composer install --no-interaction --prefer-dist
+      - name: Run standalone PHP tests
+        env:
+          AGENTS_API_PATH: ${{ github.workspace }}/.homeboy-dependencies/agents-api
+        run: php tests/run-standalone-smokes.php
+
+  wordpress-core-integration:
+    name: WordPress core integration
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: wordpress_test
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout WordPress core test runner
+        uses: actions/checkout@v4
+        with:
+          repository: WordPress/wordpress-develop
+          ref: '6.9'
+          path: wordpress-develop
+      - name: Install WordPress core test dependencies
+        working-directory: wordpress-develop
+        run: composer install --no-interaction --prefer-dist
+      - name: Configure WordPress core test database
+        working-directory: wordpress-develop
+        run: |
+          cp wp-tests-config-sample.php wp-tests-config.php
+          sed -i 's/youremptytestdbnamehere/wordpress_test/' wp-tests-config.php
+          sed -i 's/yourusernamehere/root/' wp-tests-config.php
+          sed -i 's/yourpasswordhere//' wp-tests-config.php
+          sed -i 's|localhost|127.0.0.1:3306|' wp-tests-config.php
+      - name: Run registered wiki mutation abilities and wiki visibility
+        env:
+          WP_TESTS_DIR: ${{ github.workspace }}/wordpress-develop/tests/phpunit
+        run: |
+          wordpress-develop/vendor/bin/phpunit --bootstrap=tests/wordpress-bootstrap.php tests/WikiMutationAbilityTest.php
+          wordpress-develop/vendor/bin/phpunit --bootstrap=tests/wordpress-bootstrap.php tests/WikiVisibilityTest.php

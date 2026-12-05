@@ -1,0 +1,15 @@
+{
+	"bundle_type": "wiki_brain",
+	"root": "acme",
+	"agent": "acme-wiki",
+	"display_title": "Acme Wiki Brain",
+	"sources": [
+		{
+			"slug": "acme-github",
+			"source_profile": "github.search-issues",
+			"topic": "architecture",
+			"query": "repo:example-org/acme architecture",
+			"backfill": { "since": "2023-01-01" }
+		}
+	]
+}

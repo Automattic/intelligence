@@ -1,0 +1,41 @@
+{
+  "auto_cleanup": false,
+  "changelog_target": "CHANGELOG.md",
+  "extensions": {
+    "wordpress": {
+      "settings": {
+        "bench_warmup_iterations": 1,
+        "validation_dependencies": [
+          {
+            "type": "github",
+            "repo": "Extra-Chill/data-machine",
+            "plugin_slug": "data-machine"
+          },
+          {
+            "type": "github",
+            "repo": "Automattic/agents-api",
+            "plugin_slug": "agents-api",
+            "revision": "acc8cefcdce7cacd47cfe6bb3befc17efe9dc5a6"
+          }
+        ],
+        "wordpress_runtime_php_version": "8.3"
+      }
+    }
+  },
+  "id": "intelligence",
+  "remote_path": "../wp-content/plugins/intelligence",
+  "remote_url": "https://github.com/Automattic/intelligence.git",
+  "version_targets": [
+    {
+      "file": "intelligence.php",
+      "pattern": "Version:\\s*([\\d.]+)"
+    },
+    {
+      "file": "intelligence.php",
+      "pattern": "INTELLIGENCE_VERSION',\\s'([\\d.]+)"
+    }
+  ],
+  "release": {
+    "owner": "ci"
+  }
+}

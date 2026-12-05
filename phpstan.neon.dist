@@ -1,0 +1,12 @@
+parameters:
+    bootstrapFiles:
+        - tests/phpstan/intelligence-search-bootstrap.php
+    scanDirectories:
+        - inc
+    scanFiles:
+        - tests/phpstan/datamachine-stubs.php
+        - tests/phpstan/agents-api-workflow-stubs.php
+    # WP_CLI is only true inside WP-CLI requests; the WP-CLI stubs define it as
+    # a literal `true`, which makes `defined( 'WP_CLI' ) && WP_CLI` look constant.
+    dynamicConstantNames:
+        - WP_CLI

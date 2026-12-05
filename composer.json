@@ -1,0 +1,25 @@
+{
+	"name": "automattic/intelligence",
+	"description": "Agent-maintained wiki and federated search across your knowledge sources, native to WordPress.",
+	"license": "GPL-2.0-or-later",
+	"repositories": [
+		{
+			"type": "vcs",
+			"url": "https://github.com/Automattic/php-mcp-client.git"
+		},
+		{
+			"type": "vcs",
+			"url": "https://github.com/WordPress/php-mcp-schema.git"
+		}
+	],
+	"require": {
+		"php": "^8.1",
+		"automattic/php-mcp-client": "^0.2.0"
+	},
+	"config": {
+		"process-timeout": 0,
+		"preferred-install": "dist"
+	},
+	"minimum-stability": "dev",
+	"prefer-stable": true
+}

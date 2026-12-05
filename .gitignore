@@ -1,0 +1,7 @@
+vendor/
+node_modules/
+build/
+.DS_Store
+*.log
+.docs-agent-producer/
+.wp-codebox-producer/

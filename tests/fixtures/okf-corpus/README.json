@@ -1,0 +1,20 @@
+{
+  "type": "intelligence/wiki-page",
+  "title": "OKF Brain Root",
+  "description": "Root page for a small OKF-compatible import fixture.",
+  "resource": {
+    "markdown": "# OKF Brain Root\n\nThis page comes from an OKF resource payload."
+  },
+  "tags": ["brain", "okf"],
+  "timestamp": "2026-06-17T12:00:00Z",
+  "wordpress": {
+    "slug": "okf-brain-root",
+    "status": "private",
+    "parent_path": "brains"
+  },
+  "intelligence": {
+    "source_id": "okf-fixture-root",
+    "brain": "fixture-brain",
+    "parent_path": "ignored-when-wordpress-parent-exists"
+  }
+}

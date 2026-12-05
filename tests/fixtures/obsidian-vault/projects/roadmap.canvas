@@ -1,0 +1,9 @@
+{
+  "nodes": [
+    { "id": "a", "type": "text", "text": "Idea", "x": 0, "y": 0, "width": 200, "height": 80 },
+    { "id": "b", "type": "text", "text": "Plan", "x": 300, "y": 0, "width": 200, "height": 80 }
+  ],
+  "edges": [
+    { "id": "e1", "fromNode": "a", "toNode": "b" }
+  ]
+}

@@ -1,0 +1,379 @@
+<?php
+/**
+ * Shared public wiki read policy.
+ *
+ * @package Intelligence
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Centralizes read-only wiki access decisions for REST and abilities.
+ */
+class Intelligence_Wiki_Public_Read_Policy {
+
+	/**
+	 * Public wiki visibility mode.
+	 */
+	public const VISIBILITY_PUBLIC = 'public';
+
+	/**
+	 * Private wiki visibility mode.
+	 */
+	public const VISIBILITY_PRIVATE = 'private';
+
+	/**
+	 * Return the configured wiki corpus visibility. The wiki is private until a
+	 * site deliberately sets it to `public`.
+	 */
+	public static function get_wiki_visibility(): string {
+		$visibility = function_exists( 'get_option' )
+			? (string) get_option( 'intelligence_wiki_visibility', self::VISIBILITY_PRIVATE )
+			: self::VISIBILITY_PRIVATE;
+
+		if ( function_exists( 'apply_filters' ) ) {
+			/**
+			 * Filters wiki corpus visibility.
+			 *
+			 * Supported values are `private` (the default) and `public`. Private
+			 * closes public-facing surfaces while leaving admin/REST editing
+			 * available to capable users; public makes the corpus world-readable.
+			 * Any other value is private.
+			 *
+			 * @param string $visibility Wiki corpus visibility.
+			 */
+			$visibility = (string) apply_filters( 'intelligence_wiki_visibility', $visibility );
+		}
+
+		return self::VISIBILITY_PUBLIC === $visibility
+			? self::VISIBILITY_PUBLIC
+			: self::VISIBILITY_PRIVATE;
+	}
+
+	/**
+	 * Whether the current principal may call read-only public wiki abilities.
+	 *
+	 * Ability execution still clamps non-public statuses separately, so anonymous
+	 * callers can only retrieve published wiki content.
+	 */
+	public static function can_read_public_wiki_data(): bool {
+		if ( Intelligence_Capabilities::can_read() ) {
+			return true;
+		}
+
+		$visibility = self::get_wiki_visibility();
+		$readable   = false;
+
+		$is_public_site = function_exists( 'get_option' )
+			? '0' !== (string) get_option( 'blog_public', '1' )
+			: true;
+
+		if ( self::VISIBILITY_PUBLIC === $visibility && $is_public_site ) {
+			$readable = true;
+		}
+
+		if ( ! function_exists( 'apply_filters' ) ) {
+			return $readable;
+		}
+
+		/**
+		 * Filters whether anonymous visitors may read public wiki data.
+		 *
+		 * @param bool $readable Default visibility/read-cap decision.
+		 */
+		return (bool) apply_filters( 'intelligence_public_wiki_data_readable', $readable );
+	}
+
+	/**
+	 * Whether the current principal may read one wiki post's source material.
+	 *
+	 * Public corpus reads remain allowed for ordinary published pages, but source
+	 * provenance is enforced through WordPress-native principal/capability checks
+	 * so private material is not downgraded into public wiki output.
+	 *
+	 * @param int $post_id Wiki post ID.
+	 * @return bool
+	 */
+	public static function can_read_wiki_post_sources( int $post_id ): bool {
+		if ( $post_id <= 0 || ! class_exists( 'Intelligence_Wiki_Provenance' ) ) {
+			return true;
+		}
+
+		return self::can_read_sources( Intelligence_Wiki_Provenance::get_sources( $post_id ), $post_id );
+	}
+
+	/**
+	 * Per-item source-provenance decision shared by every wiki read path.
+	 *
+	 * Items without restricted source visibility are always readable. Items
+	 * citing restricted sources are readable only for principals holding the
+	 * Intelligence read capability, unless an integration narrows or widens the
+	 * decision (for example by group scope) through the filter below. The
+	 * decision is evaluated per request and never cached, so revoked membership
+	 * takes effect on the next read.
+	 *
+	 * @param array $sources Provenance records for the item.
+	 * @param int   $post_id Optional wiki post ID the records belong to.
+	 * @return bool
+	 */
+	public static function can_read_sources( array $sources, int $post_id = 0 ): bool {
+		if ( ! class_exists( 'Intelligence_Access_Provenance' ) ) {
+			return true;
+		}
+
+		$restricted = false;
+		foreach ( $sources as $record ) {
+			if ( is_array( $record ) && Intelligence_Access_Provenance::is_restricted_visibility( $record['source_visibility'] ?? $record['visibility'] ?? '' ) ) {
+				$restricted = true;
+				break;
+			}
+		}
+
+		if ( ! $restricted ) {
+			return true;
+		}
+
+		$readable = Intelligence_Capabilities::can_read();
+		if ( ! function_exists( 'apply_filters' ) ) {
+			return $readable;
+		}
+
+		/**
+		 * Filters whether the current principal may read a wiki item that cites
+		 * restricted source material.
+		 *
+		 * Applied on every wiki read path (direct read, search, list, brain
+		 * retrieval, graph, REST, export) so policy cannot drift between
+		 * representations.
+		 *
+		 * @param bool  $readable Default decision (Intelligence read capability).
+		 * @param array $sources  Provenance records of the item.
+		 * @param int   $post_id  Wiki post ID, or 0 when unknown.
+		 */
+		return (bool) apply_filters( 'intelligence_wiki_restricted_sources_readable', $readable, $sources, $post_id );
+	}
+
+	/**
+	 * Drop items whose wiki post cites sources the current principal may not read.
+	 *
+	 * @param array  $items  List of items.
+	 * @param string $id_key Key holding the wiki post ID (items with no ID are kept).
+	 * @return array{items:array<int,array>,omitted:int}
+	 */
+	public static function filter_readable_items( array $items, string $id_key = 'id' ): array {
+		$out     = array();
+		$omitted = 0;
+		foreach ( $items as $item ) {
+			$post_id = is_array( $item ) ? (int) ( $item[ $id_key ] ?? 0 ) : 0;
+			if ( $post_id > 0 && ! self::can_read_wiki_post_sources( $post_id ) ) {
+				++$omitted;
+				continue;
+			}
+			$out[] = $item;
+		}
+
+		return array(
+			'items'   => $out,
+			'omitted' => $omitted,
+		);
+	}
+
+	/**
+	 * Drop graph entities derived from wiki pages the principal may not read.
+	 *
+	 * @param array $entities Formatted graph entities.
+	 * @return array{items:array<int,array>,omitted:int}
+	 */
+	public static function filter_graph_entities( array $entities ): array {
+		return self::filter_readable_items( $entities, 'page_id' );
+	}
+
+	/**
+	 * Whether one graph entity may be shown to the current principal.
+	 *
+	 * @param array|null $entity Formatted graph entity.
+	 */
+	public static function can_read_graph_entity( ?array $entity ): bool {
+		return null === $entity || self::can_read_wiki_post_sources( (int) ( $entity['page_id'] ?? 0 ) );
+	}
+
+	/**
+	 * Drop graph relations whose page, subject, or object entity is restricted.
+	 *
+	 * Relation labels and endpoint labels are derived from the source page, so a
+	 * relation is hidden when any of those pages is unreadable.
+	 *
+	 * @param string $root      Graph root slug.
+	 * @param array  $relations Formatted graph relations.
+	 * @return array{items:array<int,array>,omitted:int}
+	 */
+	public static function filter_graph_relations( string $root, array $relations ): array {
+		$out      = array();
+		$omitted  = 0;
+		$entities = array();
+		$readable = static function ( string $canonical_id ) use ( $root, &$entities ): bool {
+			if ( '' === $canonical_id || ! class_exists( 'Intelligence_Wiki_Graph_Reader' ) ) {
+				return true;
+			}
+			if ( ! array_key_exists( $canonical_id, $entities ) ) {
+				$entities[ $canonical_id ] = self::can_read_graph_entity( Intelligence_Wiki_Graph_Reader::entity( $root, $canonical_id ) );
+			}
+			return $entities[ $canonical_id ];
+		};
+
+		foreach ( $relations as $relation ) {
+			if ( ! is_array( $relation ) ) {
+				continue;
+			}
+			$ok = self::can_read_wiki_post_sources( (int) ( $relation['page_id'] ?? 0 ) )
+				&& $readable( (string) ( $relation['subject_id'] ?? '' ) )
+				&& ( 'entity' !== ( $relation['object_kind'] ?? '' ) || $readable( (string) ( $relation['object_id'] ?? '' ) ) );
+			if ( ! $ok ) {
+				++$omitted;
+				continue;
+			}
+			$out[] = $relation;
+		}
+
+		return array(
+			'items'   => $out,
+			'omitted' => $omitted,
+		);
+	}
+
+	/**
+	 * Bounded diagnostic describing restricted items omitted from a response.
+	 *
+	 * Reports a count only — never titles, IDs, or snippets of omitted items.
+	 *
+	 * @param int $omitted Number of omitted items.
+	 * @return array<int,array<string,mixed>> Empty when nothing was omitted.
+	 */
+	public static function omission_diagnostics( int $omitted ): array {
+		if ( $omitted <= 0 ) {
+			return array();
+		}
+
+		return array(
+			array(
+				'severity' => 'info',
+				'code'     => 'wiki_source_restricted_omitted',
+				'message'  => 'Some results cite source-restricted material and were omitted for the current principal.',
+				'omitted'  => $omitted,
+			),
+		);
+	}
+
+	/**
+	 * Return diagnostics for a denied source-visibility read.
+	 *
+	 * @param int $post_id Wiki post ID.
+	 * @return array<int,array<string,string>>
+	 */
+	public static function restricted_source_diagnostics( int $post_id ): array {
+		if ( ! class_exists( 'Intelligence_Wiki_Provenance' ) || ! class_exists( 'Intelligence_Access_Provenance' ) ) {
+			return array();
+		}
+
+		$visibilities = array();
+		foreach ( Intelligence_Wiki_Provenance::get_sources( $post_id ) as $record ) {
+			$visibility = Intelligence_Access_Provenance::normalize_visibility( $record['source_visibility'] ?? '' );
+			if ( Intelligence_Access_Provenance::is_restricted_visibility( $visibility ) ) {
+				$visibilities[] = $visibility;
+			}
+		}
+
+		$visibilities = array_values( array_unique( $visibilities ) );
+		if ( empty( $visibilities ) ) {
+			return array();
+		}
+
+		return array(
+			array(
+				'severity'   => 'warning',
+				'code'       => 'wiki_source_visibility_restricted',
+				'message'    => 'Wiki article cites source-restricted material and requires an authorized principal.',
+				'visibility' => implode( ',', $visibilities ),
+			),
+		);
+	}
+
+	/**
+	 * Whether the current principal may read public wiki graph data.
+	 */
+	public static function can_read_public_wiki_graph(): bool {
+		$readable = self::can_read_public_wiki_data();
+
+		if ( ! function_exists( 'apply_filters' ) ) {
+			return $readable;
+		}
+
+		/**
+		 * Filters whether anonymous visitors may read public wiki graph data.
+		 *
+		 * @param bool $readable Public wiki data visibility decision.
+		 */
+		return (bool) apply_filters( 'intelligence_public_wiki_graph_readable', $readable );
+	}
+
+	/**
+	 * Ability API permission callback for read-only public wiki tools.
+	 */
+	public static function can_use_public_read_ability(): bool {
+		return self::can_read_public_wiki_data();
+	}
+
+	/**
+	 * Whether the configured wiki corpus visibility is private.
+	 */
+	public static function is_private_wiki(): bool {
+		return self::VISIBILITY_PRIVATE === self::get_wiki_visibility();
+	}
+
+	/**
+	 * Whether the current principal may view wiki articles on human surfaces.
+	 *
+	 * Public visibility keeps the corpus world-readable. Private visibility keeps
+	 * the front end, core REST routes, and embeds readable for logged-in team
+	 * members who can `read_private_pages` (editors/administrators by default)
+	 * or hold the Intelligence read capability; everyone else gets a 404.
+	 */
+	public static function can_view_wiki(): bool {
+		if ( ! self::is_private_wiki() ) {
+			return true;
+		}
+
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			return true;
+		}
+
+		$readable = ( function_exists( 'current_user_can' ) && current_user_can( 'read_private_pages' ) )
+			|| Intelligence_Capabilities::can_read();
+
+		if ( ! function_exists( 'apply_filters' ) ) {
+			return $readable;
+		}
+
+		/**
+		 * Filters whether the current principal may view the private wiki.
+		 *
+		 * Only applied while `intelligence_wiki_visibility` is `private`.
+		 *
+		 * @param bool $readable Default `read_private_pages` / Intelligence read-cap decision.
+		 */
+		return (bool) apply_filters( 'intelligence_private_wiki_viewable', $readable );
+	}
+
+	/**
+	 * Whether the current principal may query drafts/private wiki rows.
+	 */
+	public static function can_read_non_public_statuses(): bool {
+		if ( defined( 'WP_CLI' ) ) {
+			return true;
+		}
+
+		return Intelligence_Capabilities::can_read();
+	}
+}

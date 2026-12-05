@@ -1,0 +1,208 @@
+# Intelligence Wiki
+
+The Intelligence wiki is a hierarchical WordPress `wiki` post type used as the agent's long-term knowledge base. Users, agents, and pipelines write durable knowledge here; generated domain wikis live under scoped roots such as `acme/`. For storage and graph internals, see [Wiki internals](wiki-internals.md).
+
+## Storage Model
+
+Wiki articles store **raw markdown** in `post_content`.
+
+Read and write commands work with markdown, not block markup. When Data Machine is active, it converts block-editor saves to markdown and renders markdown to HTML on the front end.
+
+Practical consequences:
+
+- `wp intelligence wiki read <slug>` emits raw markdown by default.
+- `create`, `update`, `append`, `patch`, `replace-section`, and `upsert` accept markdown.
+
+## CRUD And Editing
+
+Core article operations:
+
+```bash
+wp intelligence wiki create "Shared Wikis" --parent=architecture --file=shared-wikis.md
+wp intelligence wiki read architecture/shared-wikis
+wp intelligence wiki read architecture/shared-wikis --verbose
+wp intelligence wiki update architecture/shared-wikis --file=updated.md
+wp intelligence wiki delete architecture/shared-wikis
+```
+
+Incremental edit operations:
+
+```bash
+wp intelligence wiki append running-log --content="- shipped the fix"
+wp intelligence wiki patch projects/intelligence --find-file=before.md --replace-file=after.md
+wp intelligence wiki replace-section projects/intelligence --heading="## Status" --file=status.md
+```
+
+`patch` requires the find string to appear exactly once. `replace-section` requires a full ATX heading line such as `## Status` and replaces only the body under that heading.
+
+## Navigation And Discovery
+
+Use the local wiki commands when you already know the answer should be in the wiki:
+
+```bash
+wp intelligence wiki list
+wp intelligence wiki list --format=table
+wp intelligence wiki tree --status=any
+wp intelligence wiki search "git sync"
+wp intelligence wiki chronology --since=30d --parent=acme
+wp intelligence wiki timeline --root=acme --since=3m
+```
+
+`chronology` lists pages by date. `timeline` reads distilled events for one root; add `--materialize` to build events from existing pages first.
+
+Use top-level federated search when you need to search beyond the wiki:
+
+```bash
+wp intelligence search "git sync" --in=wiki,memory,slack,github   # slack and github need a configured context server
+wp intelligence read wiki:acme/backlog/report-43-overview
+```
+
+The search/read companion model is: `search` finds relevant refs, then `read` hydrates selected refs into full content.
+
+## Visibility
+
+The `intelligence_wiki_visibility` option (filterable through the `intelligence_wiki_visibility` filter) controls who can read the wiki. Supported values are `private` (default) and `public`; any other value is private. A wiki becomes world-readable only when a site sets `public` deliberately: `wp option update intelligence_wiki_visibility public`.
+
+| Surface | `public` | `private` |
+| --- | --- | --- |
+| wp-admin list and editor (`edit_pages`, via `capability_type => page`) | Available | Available |
+| Front-end `/wiki/` singular and archive URLs | Everyone | Logged-in users who can `read_private_pages` or hold the Intelligence read capability; 404 for everyone else |
+| Core REST `/wp/v2/wiki` | Everyone (published) | Same principals as the front end; 401 for everyone else |
+| Core search, core sitemaps, nav-menu picker, oEmbed | Included | Excluded |
+| Wiki feeds, embeds, `?p=&post_type=wiki`, `?wiki=<slug>`, `?post_type=wiki` | Everyone | 404 unless authorized |
+| Intelligence abilities, REST, MCP, and federated search | Public read policy | Intelligence read capability (or `edit_pages`) |
+
+With `private`, the post type is registered with `public => false`, `exclude_from_search => true`, and `show_in_nav_menus => false`. It stays `publicly_queryable`, so WordPress still parses `/wiki/...` permalinks, and it keeps `show_ui`/`show_in_menu` so the admin menu stays visible. `Intelligence_Wiki_Private_Access` then closes the public paths: unauthorized main queries for the wiki return no rows and resolve to a 404, `/wp/v2/wiki` routes return an authorization error, and the wiki is dropped from core sitemaps and oEmbed. Authorized private views render with the theme's normal wiki templates and blocks, and send `noindex` robots and no-cache headers.
+
+Use `intelligence_private_wiki_viewable` to change who may view the private wiki (it receives the default `read_private_pages` / Intelligence read-cap decision). Use `intelligence_wiki_post_type_args` to adjust registration args.
+
+After switching visibility, flush permalinks (Settings > Permalinks, or `wp rewrite flush`) if `/wiki/` URLs do not resolve.
+
+## Presentation Boundary
+
+Intelligence owns the `wiki` post type, wiki data model, content format policy, abilities, REST surfaces, graph/provenance behavior, and generic server-rendered wiki blocks.
+
+Themes own archive/single page layout, navigation, frontend styling, browser interactivity, and site-specific wiki chrome. Intelligence core intentionally does not register wiki archive/single templates, enqueue frontend wiki CSS/JS, or mutate rendered navigation output.
+
+The `intelligence/wiki-tree`, `intelligence/wiki-breadcrumbs`, `intelligence/wiki-children`, `intelligence/wiki-backlinks`, and `intelligence/wiki-semantic-graph` blocks remain available as reusable data/render primitives for theme-owned templates.
+
+## Parent Paths And Stubs
+
+Write-side wiki commands accept parent refs as numeric IDs, slugs, or slash paths.
+
+Slug paths can auto-create missing intermediate nodes as empty stubs:
+
+```bash
+wp intelligence wiki create "REST API" --parent=acme/components
+wp intelligence wiki upsert "Report 43 Overview" --parent=acme/backlog --file=report-43.md
+wp intelligence wiki move report-43-overview --parent=acme/backlog
+```
+
+If `acme` or `acme/backlog` does not exist, Intelligence creates those parent nodes as marked wiki stubs. Re-running the same command is idempotent: existing path segments are reused.
+
+Numeric IDs keep fail-fast semantics. If you pass `--parent=123`, that exact post must exist.
+
+## Upsert
+
+`upsert` is the automation-friendly write path. It finds an existing article by explicit `--slug` or by derived title slug within the parent scope, creates it if missing, updates when content changed, and returns `no_change` when the stored markdown already matches.
+
+```bash
+wp intelligence wiki upsert "Jane's Priorities" --parent=people/jane-doe --file=priorities.md
+wp intelligence wiki upsert "Briefing 2026-04-17" --slug=briefings/2026-04-17 --content="..."
+wp intelligence wiki upsert "Daily 2026-04-19" --slug=daily/2026-04-19 --status=private --file=today.md
+```
+
+Slug parent refs and slash parent paths auto-create missing intermediate pages as stubs, so generators can write deep trees without creating every parent first. Pipelines call the same behavior through the `intelligence/wiki-upsert` ability and the `wiki_upsert` Data Machine step.
+
+Every wiki write (create, update, append, patch, replace-section, move, move-batch, delete, upsert, observe) works on plain WordPress. With Data Machine active, `upsert` hands the final post write to `datamachine/upsert-post`. Passing `preview=true` to a write ability stages the edit in Data Machine's pending-action review queue; without Data Machine that one option returns `intelligence_data_machine_required` and nothing is written.
+
+## Structure Operations
+
+Move one article:
+
+```bash
+wp intelligence wiki move open-questions --parent=strategy
+wp intelligence wiki move 15 --parent=0
+```
+
+Move many articles:
+
+```bash
+wp intelligence wiki move-batch --file=moves.json
+```
+
+`moves.json` is a JSON array of objects:
+
+```json
+[
+  { "slug": "old-thing", "parent": "acme/components" },
+  { "slug": "other-thing", "parent": "0" }
+]
+```
+
+Batch moves apply per-item error handling, so one bad row does not abort the whole batch.
+
+## Import And Migration
+
+Import markdown vaults or folders through registered adapters:
+
+```bash
+wp intelligence wiki import --source=obsidian --from=/path/to/vault
+wp intelligence wiki import --source=markdown-folder --from=/notes --status=private --apply
+wp intelligence wiki import --source=okf --from=/path/to/okf-bundle --parent=<brain-root>
+```
+
+### OKF bundle import
+
+`source=okf` imports a directory of `.json` or `.okf` documents through the same preview/apply flow as the existing wiki import adapters. Intelligence consumes these OKF-compatible bundles as an ingress format; it does not define or own the generic OKF storage profile. Each OKF document maps one wiki page with these top-level fields: `type`, `title`, `description`, `resource`, `tags`, and `timestamp`.
+
+The adapter accepts markdown content from `resource` as a string, or from `resource.markdown`, `resource.content`, `resource.text`, or `resource.body`. WordPress runtime metadata is preserved under the OKF `wordpress` object and Intelligence metadata is preserved under `intelligence`; both blocks are written into import frontmatter metadata so round trips can keep the original runtime context.
+
+The `intelligence_okf_import_document` filter lets other plugins normalize OKF documents before Intelligence maps them to wiki pages. Intelligence imports OKF; it does not export it.
+
+`--preview` is the default and stages the import as a Data Machine pending action. Pass `--apply` to write directly.
+
+## Provenance And Freshness
+
+Generated wiki articles can carry source provenance, source visibility, principal metadata, and freshness metadata. `intelligence/wiki-upsert` accepts source records and freshness state, and wiki reads and listings expose that metadata.
+
+Source provenance records support a provider-neutral `source_visibility` value: `public`, `private-site`, `internal`, `source-restricted`, or `unknown`. Public wiki reads are allowed for ordinary public pages, but generated pages citing restricted source visibility require an authenticated principal with the relevant WordPress capability so private/internal source material is not downgraded into public wiki output.
+
+The same per-item decision (`Intelligence_Wiki_Public_Read_Policy::can_read_wiki_post_sources()`) applies on every wiki read path: direct read, local and wiki search, list, brain retrieval, graph entity search, graph related entities, the REST wiki routes (list, search, read, graph, analytics), `wp intelligence wiki graph view`, and bundle export. Unauthorized principals never see a restricted page, its snippet, or graph entities/relations derived from it (a relation is hidden when its page, subject, or object entity is restricted). List-shaped responses keep permitted items and report a bounded `omitted` count with a `wiki_source_restricted_omitted` diagnostic that carries no item identity. Integrations that scope restricted sources by group can narrow or widen the decision with the `intelligence_wiki_restricted_sources_readable` filter (`$readable, $sources, $post_id`); it is evaluated on every request, so revoked membership takes effect on the next read.
+
+This is a WordPress-native privacy contract. It relies on roles/caps, post visibility/status, REST and ability permission callbacks, authenticated principal context, and source visibility provenance.
+
+Provenance records capture source lineage such as provider, source ID, URL, title, section, fetched timestamp, verification timestamp, confidence, and status.
+
+Freshness metadata captures refresh state such as last checked time, last source update time, source queries, topic IDs, stale reason, refresh priority, and whether new source material exists since the article was last updated.
+
+Use provenance and freshness to answer:
+
+- Which source material produced this page?
+- Which generated pages should be revisited first?
+- Which root or pipeline produced this article?
+
+## Scoped Domain Roots
+
+Top-level roots are the boundary between personal working notes and generated/shared domain brains.
+
+Roots are registered through the `intelligence_wiki_roots` filter. Typical root shapes:
+
+| Root | Type | Purpose |
+|---|---|---|
+| `personal/` | personal | A user's personal working notes. |
+| `<domain>/` (for example `acme/`) | domain | Generated/shared domain wiki maintained by its own [brain](brains.md). |
+
+Prefer root-scoped commands for domain work:
+
+```bash
+wp intelligence wiki list --format=table
+wp intelligence wiki chronology --parent=acme --since=1y
+wp intelligence wiki brain acme
+wp intelligence wiki graph view --root=acme --limit=25
+wp intelligence wiki dedupe acme
+```
+
+`wiki brain` and `wiki graph` need an installed brain for the root; see [Brains](brains.md). `wiki dedupe` previews likely duplicate pages and never writes.
+
+Broad `wp intelligence search` is still useful when you do not know which root owns a topic, or when the answer may live in Slack, GitHub, Trac, Notion, or memory instead of the wiki.

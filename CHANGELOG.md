@@ -1,0 +1,12 @@
+# Changelog
+
+## [1.0.0] - 2026-12-05
+
+First public release.
+
+### Added
+- Wiki: hierarchical markdown articles stored as native WordPress posts, with source provenance, freshness metadata, nested paths, import, chronology, and timeline views.
+- Federated search and read across the local wiki, agent memory, first-party abilities, and MCP context servers, with provider diagnostics (`sources doctor`).
+- Every feature exposed as a WordPress ability, available through WP-CLI, REST, MCP clients, and Data Machine chat and pipelines.
+- Source-restricted provenance enforced on every wiki read path.
+- Optional brains (requires Data Machine): agent-owned wiki roots with scheduled ingestion, coverage planning and refill, graph extraction, and review queues.

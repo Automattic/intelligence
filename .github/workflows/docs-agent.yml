@@ -1,0 +1,101 @@
+name: Docs Agent
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      flow_kind:
+        description: Which Docs Agent lane to run.
+        type: choice
+        options:
+          - technical-docs-bootstrap-flow
+          - technical-docs-maintenance-flow
+          - user-docs-bootstrap-flow
+          - user-docs-maintenance-flow
+        default: technical-docs-maintenance-flow
+      prompt:
+        description: Additional instruction appended to the lane prompt (optional).
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: docs-agent-${{ github.event_name == 'workflow_dispatch' && inputs.flow_kind || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  run-docs-agent-manual:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    uses: Automattic/docs-agent/.github/workflows/maintain-docs.yml@37d2c49251bc402852d301d9d5b42a105413f13e
+    with:
+      audience: ${{ contains(inputs.flow_kind, 'technical-docs') && 'technical' || 'user' }}
+      run_kind: ${{ contains(inputs.flow_kind, 'bootstrap') && 'bootstrap' || 'maintenance' }}
+      base_ref: main
+      docs_branch: docs-agent/docs-upkeep
+      writable_paths: README.md,docs/**
+      verification_commands: '["composer validate --no-check-publish"]'
+      drift_checks: '["git diff --check"]'
+      prompt: ${{ inputs.prompt }}
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      EXTERNAL_PACKAGE_SOURCE_POLICY: ${{ secrets.EXTERNAL_PACKAGE_SOURCE_POLICY }}
+
+  report-docs-agent-manual:
+    if: ${{ always() }}
+    needs: run-docs-agent-manual
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report Docs Agent publication
+        env:
+          JOB_STATUS: ${{ needs.run-docs-agent-manual.outputs.job_status }}
+          SUCCESS_REQUIRES_PR: ${{ needs.run-docs-agent-manual.outputs.success_requires_pr }}
+          PROJECTED_OUTPUTS: ${{ needs.run-docs-agent-manual.outputs.projected_outputs_json }}
+        run: |
+          {
+            printf "## Docs Agent manual run\n\n"
+            printf -- "- Status: \`%s\`\n" "$JOB_STATUS"
+            printf -- "- Publication required: \`%s\`\n" "$SUCCESS_REQUIRES_PR"
+            printf -- "- Projected outputs: \`%s\`\n" "$PROJECTED_OUTPUTS"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  run-docs-agent-release:
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        audience: [technical, user]
+    uses: Automattic/docs-agent/.github/workflows/maintain-docs.yml@37d2c49251bc402852d301d9d5b42a105413f13e
+    with:
+      audience: ${{ matrix.audience }}
+      run_kind: maintenance
+      base_ref: main
+      docs_branch: docs-agent/docs-upkeep
+      writable_paths: README.md,docs/**
+      verification_commands: '["composer validate --no-check-publish"]'
+      drift_checks: '["git diff --check"]'
+      prompt: Update the documentation after this release where release changes and source evidence require it.
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      EXTERNAL_PACKAGE_SOURCE_POLICY: ${{ secrets.EXTERNAL_PACKAGE_SOURCE_POLICY }}
+
+  report-docs-agent-release:
+    if: ${{ always() }}
+    needs: run-docs-agent-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report Docs Agent publications
+        env:
+          JOB_STATUS: ${{ needs.run-docs-agent-release.outputs.job_status }}
+          SUCCESS_REQUIRES_PR: ${{ needs.run-docs-agent-release.outputs.success_requires_pr }}
+          PROJECTED_OUTPUTS: ${{ needs.run-docs-agent-release.outputs.projected_outputs_json }}
+        run: |
+          {
+            printf "## Docs Agent release run\n\n"
+            printf -- "- Status: \`%s\`\n" "$JOB_STATUS"
+            printf -- "- Publication required: \`%s\`\n" "$SUCCESS_REQUIRES_PR"
+            printf -- "- Projected outputs: \`%s\`\n" "$PROJECTED_OUTPUTS"
+          } >> "$GITHUB_STEP_SUMMARY"

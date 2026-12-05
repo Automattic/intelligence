@@ -1,0 +1,128 @@
+{
+	"bundle_type": "wiki_brain",
+	"root": "acme",
+	"slug": "acme",
+	"agent": "acme-wiki",
+	"display_title": "Acme Wiki Brain",
+	"workflows": {
+		"generate": {
+			"mode": "generate",
+			"runner": "pipeline",
+			"status": "active",
+			"pipeline_slug": "acme-history",
+			"flow_slug": "acme-history-queue",
+			"background": {
+				"refill": {
+					"enabled": true,
+					"limit": 8,
+					"stale_after_days": 14,
+					"progress_scope": "wiki_brain_refill:acme"
+				}
+			}
+		},
+		"maintain": {
+			"mode": "maintain",
+			"task": "wiki_maintain",
+			"runner": "system_task",
+			"status": "active"
+		},
+		"graph": {
+			"mode": "graph",
+			"task": "wiki_graph_extract",
+			"runner": "pipeline",
+			"status": "active",
+			"pipeline_slug": "acme-graph",
+			"flow_slug": "acme-graph-queue",
+			"params": { "limit": 5 }
+		},
+		"refresh": { "mode": "refresh", "status": "planned" },
+		"indexes": { "mode": "indexes", "status": "planned" },
+		"audit": { "mode": "audit", "status": "planned" }
+	},
+	"graph_config": {
+		"enabled": true,
+		"confidence_floor": 0.75,
+		"entity_types": {
+			"decision": { "label": "Decision", "description": "A recorded choice, ruling, or agreed direction." },
+			"proposal": { "label": "Proposal", "description": "A suggested change or plan that has not been decided." },
+			"project": { "label": "Project", "description": "A named initiative, product, or body of work." },
+			"system": { "label": "System", "description": "A codebase, service, component, or API." },
+			"person": { "label": "Person", "description": "An individual contributor or decision maker." },
+			"team": { "label": "Team", "description": "A group, team, or organization." },
+			"incident": { "label": "Incident", "description": "An outage, regression, or notable failure." },
+			"release": { "label": "Release", "description": "A shipped version or launch milestone." }
+		},
+		"relation_predicates": {
+			"decided-by": {
+				"label": "Decided by",
+				"description": "The person or team that made a decision.",
+				"allowed_subject_types": [ "decision" ],
+				"allowed_object_types": [ "person", "team" ]
+			},
+			"proposed-by": {
+				"label": "Proposed by",
+				"description": "The person or team that proposed a change.",
+				"allowed_subject_types": [ "proposal" ],
+				"allowed_object_types": [ "person", "team" ]
+			},
+			"supersedes": {
+				"label": "Supersedes",
+				"description": "A decision that replaces an earlier decision.",
+				"allowed_subject_types": [ "decision" ],
+				"allowed_object_types": [ "decision" ]
+			},
+			"aligns-with": {
+				"label": "Aligns with",
+				"description": "Source-backed agreement between a decision or proposal and another entity."
+			},
+			"conflicts-with": {
+				"label": "Conflicts with",
+				"description": "Source-backed tension between a decision or proposal and another entity."
+			},
+			"affects": {
+				"label": "Affects",
+				"description": "A decision, incident, or release that changes a project or system."
+			},
+			"depends-on": {
+				"label": "Depends on",
+				"description": "An explicit dependency between projects or systems."
+			},
+			"owned-by": {
+				"label": "Owned by",
+				"description": "The person or team responsible for a project or system.",
+				"allowed_object_types": [ "person", "team" ]
+			}
+		},
+		"extraction_policy": {
+			"relation_metadata": {
+				"alignment_values": [ "green", "amber", "red" ],
+				"required_for_alignment_edges": [ "alignment", "detail", "occurred_at" ]
+			}
+		},
+		"decision_graph_profile": {
+			"enabled": true,
+			"profile": "decision-alignment",
+			"scope": "same_root"
+		}
+	},
+	"source_coverage": {
+		"source_lanes": {
+			"github": { "source_profile": "github.search-issues" }
+		},
+		"query_sets": [
+			{
+				"slug": "acme-github",
+				"source": "github",
+				"source_profile": "github.search-issues",
+				"topic": "architecture",
+				"query": "repo:example-org/acme architecture",
+				"backfill": {
+					"since": "2023-01-01",
+					"until": "today",
+					"interval": "month",
+					"direction": "newest-first"
+				}
+			}
+		]
+	}
+}

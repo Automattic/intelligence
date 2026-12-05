@@ -1,0 +1,31 @@
+# Intelligence Tests
+
+Most coverage is kept as standalone smoke scripts under `tests/**/*-smoke.php`. Each smoke runs in its own PHP process, which avoids global helper collisions between scripts.
+
+## Run locally
+
+```bash
+composer install
+php tests/run-standalone-smokes.php
+```
+
+Run one smoke directly:
+
+```bash
+php tests/wiki/frontend-contracts-smoke.php
+```
+
+The runner skips the `wordpress_test_paths` (which need a booted WordPress) and the `test_path_excludes` globs from `homeboy.json`. Smokes that need Data Machine or Agents API get checkouts of the revisions pinned in `homeboy.json` `validation_dependencies`, exported as `<SLUG>_PATH` (for example `AGENTS_API_PATH`). An existing environment variable or a `.homeboy-dependencies/<slug>` checkout takes precedence; otherwise the pinned revision is fetched into a cache directory. When `wp` is not on `PATH`, the runner caches a checksum-verified WP-CLI phar.
+
+`tests/wiki/frontend-contracts-smoke.php` reads `docs/frontend-contracts.md`, so keep its "Dedicated mode" and "Embedded section mode" wording when editing that page.
+
+## CI (Homeboy)
+
+CI runs the same smokes through Homeboy's WordPress extension (`host-smoke` backend), with `homeboy.json` as the single source for dependency revisions:
+
+```bash
+homeboy review lint intelligence --path /path/to/intelligence
+homeboy review test intelligence --path /path/to/intelligence
+```
+
+The cross-plugin remote-search gate, `tests/integration/remote-workflow-fanout-smoke.php`, gets its Agents API checkout from the pinned `agents-api` validation dependency, so `homeboy review test intelligence` runs it without extra setup. Setting `AGENTS_API_PATH` runs it directly against another checkout.

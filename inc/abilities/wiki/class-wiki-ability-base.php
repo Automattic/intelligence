@@ -1,0 +1,523 @@
+<?php
+/**
+ * Wiki Ability Base
+ *
+ * Shared scaffolding for the per-verb wiki abilities introduced in
+ * 0.9.0. Every subclass used to carry an identical ~50-line
+ * `register()` / `register_tool()` / `get_tool_definition()` /
+ * `handle_tool_call()` pattern; this base collapses that into a
+ * single `config()` contract each subclass fills in.
+ *
+ * Subclass contract (minimum):
+ *
+ *   class Intelligence_Wiki_Foo_Ability extends Intelligence_Wiki_Ability_Base {
+ *       public const NAME      = 'intelligence/wiki-foo';
+ *       public const TOOL_NAME = 'wiki_foo';
+ *
+ *       protected static function config(): array {
+ *           return array(
+ *               'label'         => __( 'Foo Wiki', 'intelligence' ),
+ *               'description'   => __( '…ability description…', 'intelligence' ),
+ *               'input_schema'  => array( 'type' => 'object', ... ),
+ *               'output_schema' => array( 'type' => 'object', ... ),
+ *               'annotations'   => array(
+ *                   'readonly'    => true,
+ *                   'destructive' => false,
+ *                   'idempotent'  => true,
+ *               ),
+ *               'tool'          => array(
+ *                   'description' => '…AI-facing description…',
+ *                   'parameters'  => array( ... ),
+ *                   'required'    => array( 'slug' ),  // optional
+ *               ),
+ *
+ *               // Optional — defaults to 'edit_pages'.
+ *               'capability'    => 'delete_pages',
+ *
+ *               // Optional — defaults to 'intelligence-wiki'.
+ *               'category'      => 'intelligence-wiki',
+ *           );
+ *       }
+ *
+ *       public static function execute( array $input ): array { ... }
+ *   }
+ *
+ * The base then provides:
+ *   - `register()`            — hook-timing-safe wp_register_ability() call
+ *   - `register_tool()`       — datamachine_tools filter callback
+ *   - `get_tool_definition()` — pipeline/chat tool def
+ *   - `handle_tool_call()`    — tool-result envelope adapter
+ *
+ * Every method that dispatches stays on the subclass: the Abilities API
+ * reads `self::class` from `execute_callback`, and `datamachine_tools`
+ * stores `self::class` in the callable references, so late static
+ * binding keeps everything routed to the right subclass.
+ *
+ * The WP Abilities API itself is required by the plugin header
+ * (`Requires at least: 6.9`) and gated at bootstrap. No defensive
+ * `class_exists( 'WP_Ability' )` / `function_exists( 'wp_register_ability' )`
+ * guards are needed in this hierarchy.
+ *
+ * @package Intelligence\Abilities\Wiki
+ * @since   0.9.1
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+require_once dirname( __DIR__, 2 ) . '/wiki/class-intelligence-wiki-public-read-policy.php';
+
+/**
+ * Abstract base for per-verb wiki abilities.
+ *
+ * @since 1.0.0
+ */
+abstract class Intelligence_Wiki_Ability_Base {
+
+	/**
+	 * Ability slug — subclasses override with `intelligence/wiki-<verb>`.
+	 */
+	public const NAME = '';
+
+	/**
+	 * Tool slug — subclasses override with `wiki_<verb>` (underscore form).
+	 */
+	public const TOOL_NAME = '';
+
+	/**
+	 * Subclass-supplied ability + tool configuration.
+	 *
+	 * Keys:
+	 *   - label          string           Ability label for UIs.
+	 *   - description    string           Ability description.
+	 *   - input_schema   array            JSON-schema input shape.
+	 *   - output_schema  array            JSON-schema output shape.
+	 *   - annotations    array            MCP annotations (readonly/destructive/idempotent).
+	 *   - capability     string optional  Permission capability. Default `edit_pages`.
+	 *   - category       string optional  Ability category. Default `intelligence-wiki`.
+	 *   - tool.description string         AI-facing tool description.
+	 *   - tool.parameters array           AI-facing parameters map.
+	 *   - tool.required   array optional  Required parameter keys.
+	 *
+	 * @return array
+	 */
+	abstract protected static function config(): array;
+
+	/**
+	 * Execute the ability.
+	 *
+	 * Subclass implementations return the raw ability result shape.
+	 *
+	 * @param array $input Input payload.
+	 * @return array
+	 */
+	abstract public static function execute( array $input ): array;
+
+	/**
+	 * Register the ability with the WP Abilities API.
+	 *
+	 * Hook-timing-safe: runs inline if we're already inside
+	 * `wp_abilities_api_init`, defers to the action if not yet fired,
+	 * runs inline if the action has already fired (supports late-loaded
+	 * abilities).
+	 *
+	 * @since 1.0.0
+	 */
+	private static function taxonomy_properties(): array {
+		$write = in_array( static::NAME, array( 'intelligence/wiki-create', 'intelligence/wiki-update', 'intelligence/wiki-upsert' ), true );
+		$read  = in_array( static::NAME, array( 'intelligence/wiki-list', 'intelligence/wiki-search', 'intelligence/wiki-chronology' ), true );
+		return $write || $read ? Intelligence_Wiki_Helpers::term_properties( $write ) : array();
+	}
+
+	/**
+	 * Registered input schema: subclass `input_schema` plus shared taxonomy properties.
+	 *
+	 * Single source of truth for both `wp_register_ability()` (validated by
+	 * `WP_Ability::validate_input()`) and the internal invoker's unknown-key
+	 * guard, so every declared key validates on both paths.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return array
+	 */
+	public static function input_schema(): array {
+		$config = static::config();
+		return array_replace_recursive( $config['input_schema'], array( 'properties' => self::taxonomy_properties() ) );
+	}
+
+	public static function register(): void {
+		$register = static function (): void {
+			$config        = static::config();
+			$input_schema  = static::input_schema();
+			$output_schema = $config['output_schema'];
+			if ( false === ( $config['annotations']['readonly'] ?? true ) ) {
+				$output_schema['required'] = array_values( array_unique( array_merge(
+					$output_schema['required'] ?? array(),
+					array( 'success', 'outcome', 'retry_safe' )
+				) ) );
+			}
+
+			if ( class_exists( 'Intelligence_Ability_Invoker' ) ) {
+				Intelligence_Ability_Invoker::register_internal_callback( static::NAME, array( static::class, 'execute' ), $input_schema );
+			}
+
+			wp_register_ability(
+				static::NAME,
+				array(
+					'label'               => $config['label'],
+					'description'         => $config['description'],
+					'category'            => $config['category'] ?? 'intelligence-wiki',
+					'input_schema'        => $input_schema,
+					'output_schema'       => $output_schema,
+					'execute_callback'    => static function ( array $input ): array {
+						$result = static::execute( $input );
+						if ( false !== ( static::config()['annotations']['readonly'] ?? true ) ) {
+							return $result;
+						}
+
+						return self::normalize_mutation_response( $result );
+					},
+					'permission_callback' => self::build_permission_callback( $config ),
+					'meta'                => array(
+						'show_in_rest' => true,
+						'mcp'          => array( 'public' => true ),
+						'annotations'  => $config['annotations'],
+					),
+				)
+			);
+		};
+
+		if ( doing_action( 'wp_abilities_api_init' ) ) {
+			$register();
+		} elseif ( ! did_action( 'wp_abilities_api_init' ) ) {
+			add_action( 'wp_abilities_api_init', $register );
+		} else {
+			$register();
+		}
+	}
+
+	/**
+	 * Complete the durable outcome envelope for registered mutation abilities.
+	 *
+	 * The callback is the registered WordPress Abilities API boundary. Subclasses
+	 * retain their verb-specific payloads for other internal callers.
+	 *
+	 * @param array $result Raw mutation result.
+	 * @return array
+	 */
+	private static function normalize_mutation_response( array $result ): array {
+		$success              = (bool) ( $result['success'] ?? false );
+		$result['success']    = $success;
+		$result['outcome']    = $result['outcome'] ?? ( $success ? 'committed' : 'rejected' );
+		$result['retry_safe'] = $result['retry_safe'] ?? ( 'unknown' !== $result['outcome'] );
+
+		if ( ! $success && ! isset( $result['error_code'] ) ) {
+			$result['error_code'] = 'intelligence_wiki_mutation_rejected';
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Register the ability as a Data Machine pipeline + chat tool.
+	 *
+	 * Tools route through the same `datamachine_tools` filter DM's
+	 * own tools use. The `ability` key lets DM discover the backing
+	 * WP_Ability for category-based policy resolution.
+	 *
+	 * @since 1.0.0
+	 */
+	public static function register_tool(): void {
+		add_filter(
+			'datamachine_tools',
+			static function ( array $tools ): array {
+				$tools[ static::TOOL_NAME ] = array(
+					'_callable' => array( static::class, 'get_tool_definition' ),
+					'modes'     => array( 'pipeline', 'chat' ),
+					'ability'   => static::NAME,
+				);
+				return $tools;
+			}
+		);
+	}
+
+	/**
+	 * Build the pipeline/chat tool definition from subclass config.
+	 *
+	 * Shape mirrors DM's expectations: `class` / `method` pair for the
+	 * handler, a description AI steps see, and a parameters map. The
+	 * `required` list is optional — subclasses omit it when no params
+	 * are strictly mandatory.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return array
+	 */
+	public static function get_tool_definition(): array {
+		$config = static::config();
+		$tool   = $config['tool'] ?? array();
+
+		$definition = array(
+			'class'       => static::class,
+			'method'      => 'handle_tool_call',
+			'description' => $tool['description'] ?? '',
+			'parameters'  => array_merge( $tool['parameters'] ?? array(), self::taxonomy_properties() ),
+		);
+
+		$annotations = is_array( $config['annotations'] ?? null ) ? $config['annotations'] : array();
+		if ( ! empty( $annotations['readonly'] ) ) {
+			$definition['runtime'] = array(
+				'duplicate_policy' => 'repeatable',
+			);
+		}
+
+		if ( ! empty( $tool['required'] ) ) {
+			$definition['required'] = $tool['required'];
+		}
+
+		return $definition;
+	}
+
+	/**
+	 * Pipeline/chat tool entry point. Forwards to `execute()` and
+	 * wraps the result in the standard tool-call envelope.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param array $parameters AI-supplied tool parameters.
+	 * @param array $tool_def   DM-supplied tool definition (unused).
+	 * @return array
+	 */
+	public static function handle_tool_call( array $parameters, array $tool_def = array() ): array {
+		unset( $tool_def );
+		$result = static::execute( $parameters );
+		return array(
+			'success'   => ! empty( $result['success'] ),
+			'data'      => $result,
+			'tool_name' => static::TOOL_NAME,
+		);
+	}
+
+	/**
+	 * Resolve the current wiki-brain root from Data Machine runtime context.
+	 *
+	 * Empty means the caller is not a scoped wiki brain, so broad wiki tools keep
+	 * their existing behavior.
+	 *
+	 * @param array $input Ability/tool input plus runtime payload.
+	 */
+	protected static function scoped_wiki_brain_root( array $input ): string {
+		$agent_id   = (int) ( $input['agent_id'] ?? 0 );
+		$agent_slug = sanitize_title( (string) ( $input['agent_slug'] ?? '' ) );
+
+		$filtered = apply_filters( 'intelligence_wiki_ability_scoped_root', null, $input, $agent_id, $agent_slug );
+		if ( is_string( $filtered ) ) {
+			return sanitize_title( $filtered );
+		}
+
+		if ( ! class_exists( '\DataMachine\Core\Database\Agents\Agents' ) ) {
+			return '';
+		}
+
+		$agents_class = '\DataMachine\Core\Database\Agents\Agents';
+		$agents       = new $agents_class();
+		$agent        = null;
+		if ( $agent_id > 0 ) {
+			$agent = $agents->get_agent( $agent_id );
+		} elseif ( '' !== $agent_slug ) {
+			$agent = $agents->get_by_slug( $agent_slug );
+		}
+
+		if ( ! is_array( $agent ) ) {
+			return '';
+		}
+
+		$config = $agent['agent_config']['intelligence_wiki_brain'] ?? null;
+		if ( ! is_array( $config ) || 'wiki_brain' !== (string) ( $config['bundle_type'] ?? '' ) ) {
+			return '';
+		}
+
+		return sanitize_title( (string) ( $config['root'] ?? '' ) );
+	}
+
+	/**
+	 * Whether a formatted article belongs to a wiki root.
+	 *
+	 * @param array  $article Formatted wiki article.
+	 * @param string $root    Root slug.
+	 */
+	protected static function article_is_in_scoped_root( array $article, string $root ): bool {
+		$root = sanitize_title( $root );
+		if ( '' === $root ) {
+			return true;
+		}
+
+		$meta = $article['root'] ?? null;
+		if ( is_array( $meta ) && ( $meta['slug'] ?? '' ) === $root ) {
+			return true;
+		}
+
+		$path = trim( (string) ( $article['path'] ?? '' ), '/' );
+		return $path === $root || str_starts_with( $path, $root . '/' );
+	}
+
+	/**
+	 * Whether a wiki post belongs to a wiki root.
+	 *
+	 * @param \WP_Post $post Wiki post.
+	 * @param string   $root Root slug.
+	 */
+	protected static function post_is_in_scoped_root( \WP_Post $post, string $root ): bool {
+		return self::article_is_in_scoped_root( Intelligence_Wiki_Helpers::format_article( $post ), $root );
+	}
+
+	/**
+	 * Return the standard cross-root denial response.
+	 *
+	 * @param string $root Current scoped root.
+	 */
+	protected static function scoped_root_denied_response( string $root ): array {
+		return array(
+			'success' => false,
+			'root'    => $root,
+			'message' => sprintf( 'This wiki brain is scoped to the %s root. Ask an approved peer brain with consult_agent for other wiki roots.', $root ),
+		);
+	}
+
+	/**
+	 * Resolve the permission callback for an ability.
+	 *
+	 * Defaults to `current_user_can( 'edit_pages' )`. Subclasses can
+	 * override via `config()[ 'capability' ]` — e.g. the delete
+	 * ability bumps to `delete_pages`.
+	 *
+	 * @param array $config Config returned by the subclass's config().
+	 * @return callable
+	 */
+	private static function build_permission_callback( array $config ): callable {
+		if ( isset( $config['permission_callback'] ) && is_callable( $config['permission_callback'] ) ) {
+			return $config['permission_callback'];
+		}
+
+		$capability = $config['capability'] ?? 'edit_pages';
+		return static fn(): bool => current_user_can( $capability );
+	}
+
+	/**
+	 * Stage a destructive wiki edit for user approval via DM's unified
+	 * PendingActionStore lane.
+	 *
+	 * Subclasses call this from their preview branch (`! empty( $input['preview'] )`)
+	 * and return the envelope directly. The envelope tells the AI to show the
+	 * preview to the user and wait for `resolve_pending_action`.
+	 *
+	 * Soft dependency on Data Machine: if DM isn't loaded, returns a structured
+	 * "requires Data Machine" error for the preview option only. Direct wiki
+	 * writes (no `preview` flag) never depend on Data Machine.
+	 *
+	 * Re-activation path: the apply callback registered in
+	 * class-wiki-action-handlers.php re-invokes the subclass's `execute()` with
+	 * the `preview` flag stripped, so the same code path that built the preview
+	 * also applies it on accept. No duplicate write logic.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param array $args {
+	 *     Staging arguments. All keys are forwarded into the canonical preview
+	 *     payload and/or the DM PendingAction envelope.
+	 *
+	 *     @type int    $post_id             Target wiki article ID. Used for the
+	 *                                       `context` scope so can_resolve can gate
+	 *                                       on edit_post/delete_post.
+	 *     @type string $kind                Required. PendingAction kind — must match
+	 *                                       a handler registered on
+	 *                                       `datamachine_pending_action_handlers`.
+	 *                                       Wiki verbs use `wiki_<verb>`.
+	 *     @type string $summary             Required. Human-readable one-liner.
+	 *     @type string $diff_type           Canonical diff type: edit|insert|delete|move.
+	 *                                       Defaults to 'edit'.
+	 *     @type string $original_content    Markdown before the edit. Empty for insert.
+	 *     @type string $replacement_content Markdown after the edit. Empty for delete.
+	 *     @type array  $items               Optional. Extra per-region diff items.
+	 *     @type array  $apply_input         Required. Input that will be replayed on
+	 *                                       accept. Caller must strip the `preview` flag.
+	 * }
+	 * @return array DM envelope merged with { success: true, is_preview: true, post_id }
+	 *               on success, or { success: false, message } on failure.
+	 */
+	public static function stage_preview( array $args ): array {
+		if ( ! class_exists( '\\DataMachine\\Engine\\AI\\Actions\\PendingActionHelper' )
+			|| ! class_exists( '\\DataMachine\\Abilities\\Content\\CanonicalDiffPreview' ) ) {
+			return Intelligence_Runtime_Capabilities::data_machine_required_response( 'Wiki preview (preview=true)' );
+		}
+
+		$post_id             = isset( $args['post_id'] ) ? (int) $args['post_id'] : 0;
+		$kind                = isset( $args['kind'] ) ? (string) $args['kind'] : '';
+		$summary             = isset( $args['summary'] ) ? (string) $args['summary'] : '';
+		$diff_type           = isset( $args['diff_type'] ) ? (string) $args['diff_type'] : 'edit';
+		$original_content    = isset( $args['original_content'] ) ? (string) $args['original_content'] : '';
+		$replacement_content = isset( $args['replacement_content'] ) ? (string) $args['replacement_content'] : '';
+		$items               = isset( $args['items'] ) && is_array( $args['items'] ) ? $args['items'] : array();
+		$apply_input         = isset( $args['apply_input'] ) && is_array( $args['apply_input'] ) ? $args['apply_input'] : array();
+
+		if ( '' === $kind || '' === $summary || empty( $apply_input ) ) {
+			return array(
+				'success'    => false,
+				'outcome'    => 'rejected',
+				'retry_safe' => true,
+				'error_code' => 'intelligence_wiki_preview_invalid',
+				'message'    => 'Internal error: stage_preview requires kind, summary, and apply_input.',
+			);
+		}
+
+		// Pre-generate the action_id so the canonical payload can embed
+		// `actionId` at build time. PendingActionHelper::stage() accepts the
+		// same id back and reuses it instead of minting a fresh one.
+		$action_id = \DataMachine\Engine\AI\Actions\PendingActionStore::generate_id();
+
+		$preview_data = \DataMachine\Abilities\Content\CanonicalDiffPreview::build(
+			array(
+				'action_id'           => $action_id,
+				'diff_type'           => $diff_type,
+				'original_content'    => $original_content,
+				'replacement_content' => $replacement_content,
+				'summary'             => $summary,
+				'items'               => $items,
+			)
+		);
+
+		$envelope = \DataMachine\Engine\AI\Actions\PendingActionHelper::stage(
+			array(
+				'action_id'    => $action_id,
+				'kind'         => $kind,
+				'summary'      => $summary,
+				'apply_input'  => $apply_input,
+				'preview_data' => $preview_data,
+				'context'      => $post_id > 0 ? array( 'post_id' => $post_id ) : array(),
+			)
+		);
+
+		if ( empty( $envelope['staged'] ) ) {
+			return array(
+				'success'    => false,
+				'outcome'    => 'rejected',
+				'retry_safe' => true,
+				'error_code' => 'intelligence_wiki_preview_not_staged',
+				'message'    => $envelope['error'] ?? 'Failed to stage wiki preview.',
+			);
+		}
+
+		return array_merge(
+			$envelope,
+			array(
+				'success'    => true,
+				// The pending action is persisted; the requested edit remains pending.
+				'outcome'    => 'committed',
+				'retry_safe' => true,
+				'is_preview' => true,
+				'post_id'    => $post_id,
+			)
+		);
+	}
+}
