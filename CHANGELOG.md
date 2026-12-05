@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.1] - 2026-12-05
+
+### Fixed
+- enable Intelligence on an existing agent without renaming it or overwriting SOUL.md
+
 ## [1.0.0] - 2026-12-05
 
 First public release.
