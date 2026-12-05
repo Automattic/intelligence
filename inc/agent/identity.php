@@ -10,8 +10,8 @@
  *   2. Generates SOUL.md and USER.md at scaffold time via
  *      `datamachine_scaffold_content`.
  *   3. Regenerates USER.md at runtime whenever team/role/organization
- *      change (called from the `intelligence/update-config` ability and
- *      the agent provision ability), preserving user-authored sections.
+ *      change (called from the `intelligence/update-config` ability),
+ *      preserving user-authored sections.
  *
  * Identity keys are deliberately generic — the PHP layer knows nothing
  * about Automattic, WordPress.org, or any specific organization. Setup

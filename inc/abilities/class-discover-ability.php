@@ -44,7 +44,7 @@ class Intelligence_DiscoverAbility {
 						'properties' => array(
 							'username'   => array(
 								'type'        => 'string',
-								'description' => 'Username to look up. Defaults to agent slug.',
+								'description' => 'Username to look up. Defaults to the agent owner\'s login.',
 							),
 							'merge'      => array(
 								'type'        => 'boolean',
@@ -93,6 +93,30 @@ class Intelligence_DiscoverAbility {
 	}
 
 	/**
+	 * Resolve the login of the user who owns an agent.
+	 *
+	 * @param string $agent_slug Agent slug.
+	 * @return string Owner's user_login, or empty string.
+	 */
+	private static function owner_login( string $agent_slug ): string {
+		if ( '' === $agent_slug
+			|| ! Intelligence_Runtime_Capabilities::has_data_machine()
+			|| ! class_exists( '\\DataMachine\\Core\\Database\\Agents\\Agents' ) ) {
+			return '';
+		}
+
+		$agents_repo = new \DataMachine\Core\Database\Agents\Agents();
+		$agent       = $agents_repo->get_by_slug( $agent_slug );
+		$owner_id    = (int) ( $agent['owner_id'] ?? 0 );
+		if ( ! $owner_id ) {
+			return '';
+		}
+
+		$owner = get_userdata( $owner_id );
+		return $owner ? (string) $owner->user_login : '';
+	}
+
+	/**
 	 * Execute discovery via the configured context server.
 	 *
 	 * @param array $input Ability input.
@@ -102,8 +126,7 @@ class Intelligence_DiscoverAbility {
 		$agent_slug = $input['agent_slug'] ?? '';
 		$config     = Intelligence_Config::get( $agent_slug );
 		$agent_slug = $config['agent_slug'] ?? $agent_slug;
-		$slug       = $agent_slug;
-		$username   = $input['username'] ?? str_replace( 'intelligence-', '', $slug );
+		$username   = $input['username'] ?? self::owner_login( $agent_slug );
 		$merge      = $input['merge'] ?? true;
 		$apply      = $input['apply'] ?? true;
 		$server_key = $input['server'] ?? '';

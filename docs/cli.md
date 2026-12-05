@@ -77,7 +77,7 @@ wp intelligence patterns "flaky test" --in=github --since=30d --format=json   # 
 
 | Command | Notes |
 |---|---|
-| `wp intelligence setup --username=<user>` | Creates an Intelligence agent, optionally with `--context-server` and `--context-server-key`. Requires Data Machine. |
+| `wp intelligence setup [--agent=<slug>]` | Enables Intelligence on `--agent`, else on the current user's existing agent: sets the `intelligence_kit` flag and saves `--team`, `--role`, `--organization` and `--context-server`/`--context-server-key`. The agent's slug, name, `SOUL.md` and `USER.md` are left unchanged. If the user has no agent, creates `intelligence-<username>` (`--username` defaults to the current login, `--name` to the username) with the Intelligence `SOUL.md`/`USER.md` scaffold. Requires Data Machine. |
 | `wp intelligence config get` | Show config. |
 | `wp intelligence config set` | Update config. Flags come from the live allow-list, plus `--context-server=<json>` and `--context-server-key=<key>` to add one named context server. |
 | `wp intelligence discover` | Ask configured context servers for providers and subscriptions. Supports `--server`, `--dry-run`, and `--no-merge`. |

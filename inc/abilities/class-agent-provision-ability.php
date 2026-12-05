@@ -2,13 +2,12 @@
 /**
  * Agent Provision Ability
  *
- * Provisions an Intelligence agent. If the current user already has a
- * Data Machine agent (e.g., a default created on activation), that agent
- * is adopted — renamed to 'intelligence-{username}' with all existing
- * memory and context preserved. Otherwise creates a fresh agent.
- *
- * Writes SOUL.md and USER.md with team/role. Sources are injected
- * dynamically at runtime via SourcesDirective.
+ * Enables Intelligence on a Data Machine agent: the agent named by `agent`,
+ * else the current user's existing agent, else a new agent created through
+ * `datamachine/create-agent`. Existing agents keep their slug, name, SOUL.md
+ * and USER.md; only the `intelligence_kit` flag and Intelligence config are
+ * written. New agents receive the Intelligence SOUL.md/USER.md scaffold from
+ * the `datamachine_scaffold_content` filters in inc/agent/identity.php.
  *
  * @package Intelligence\Abilities
  * @since 1.0.0
@@ -37,19 +36,22 @@ class Intelligence_AgentProvisionAbility {
 				'intelligence/provision-agent',
 				array(
 					'label'               => __( 'Provision Intelligence Agent', 'intelligence' ),
-					'description'         => __( 'Provision a new Intelligence agent. Creates a Data Machine agent with SOUL.md and USER.md.', 'intelligence' ),
+					'description'         => __( 'Enable Intelligence on a Data Machine agent and save its Intelligence config. Targets the given agent, else the current user\'s agent, else creates a new agent with the Intelligence SOUL.md and USER.md scaffold. Existing agents keep their slug, name, SOUL.md and USER.md.', 'intelligence' ),
 					'category'            => 'intelligence-agent',
 					'input_schema'        => array(
 						'type'       => 'object',
-						'required'   => array( 'username' ),
 						'properties' => array(
+							'agent'           => array(
+								'type'        => 'string',
+								'description' => 'Slug of an existing agent to enable Intelligence on. Defaults to the current user\'s agent.',
+							),
 							'username'        => array(
 								'type'        => 'string',
-								'description' => 'Username (used as agent slug).',
+								'description' => 'Username used to name a new agent (intelligence-<username>). Defaults to the current user\'s login. Ignored for existing agents.',
 							),
 							'name'            => array(
 								'type'        => 'string',
-								'description' => 'Display name for the agent. Defaults to username.',
+								'description' => 'Display name for a new agent. Defaults to username. Ignored for existing agents.',
 							),
 							'team'            => array(
 								'type'        => 'string',
@@ -116,19 +118,12 @@ class Intelligence_AgentProvisionAbility {
 	 * @return array Provisioning result.
 	 */
 	public static function execute( array $input ): array {
-		$username      = sanitize_title( $input['username'] ?? '' );
-		$display_name  = $input['name'] ?? $username;
-		$team          = $input['team'] ?? '';
-		$role          = $input['role'] ?? '';
-		$organization  = $input['organization'] ?? '';
-		$subscriptions = $input['subscriptions'] ?? array();
-
-		if ( empty( $username ) ) {
-			return array(
-				'success' => false,
-				'error'   => 'Username is required.',
-			);
-		}
+		$requested_slug = sanitize_title( (string) ( $input['agent'] ?? '' ) );
+		$username       = sanitize_title( (string) ( $input['username'] ?? '' ) );
+		$team           = $input['team'] ?? '';
+		$role           = $input['role'] ?? '';
+		$organization   = $input['organization'] ?? '';
+		$subscriptions  = $input['subscriptions'] ?? array();
 
 		if ( ! Intelligence_Runtime_Capabilities::has_data_machine() || ! class_exists( '\DataMachine\Core\Database\Agents\Agents' ) ) {
 			return array(
@@ -138,103 +133,10 @@ class Intelligence_AgentProvisionAbility {
 			);
 		}
 
-		$agent_slug = 'intelligence-' . $username;
-
-		$agents_repo = new \DataMachine\Core\Database\Agents\Agents();
-		$existing    = $agents_repo->get_by_slug( $agent_slug );
-
-		if ( $existing ) {
-			$agent_id     = (int) $existing['agent_id'];
-			$display_name = $existing['agent_name'] ?? $username;
-			$message      = "Agent '{$agent_slug}' config updated.";
-
-			// Ensure intelligence_kit flag is set on pre-existing agents
-			// (e.g., created by wp-coding-agents before Intelligence provisioning).
-			$agent_config = $existing['agent_config'] ?? array();
-			if ( empty( $agent_config['intelligence_kit'] ) ) {
-				$agent_config['intelligence_kit'] = true;
-				$agents_repo->update_agent( $agent_id, array( 'agent_config' => $agent_config ) );
-			}
-		} else {
-			// Before creating a new agent, check if the current user already has
-			// a default agent (e.g., 'admin', 'jdoe', etc.) created by Data Machine
-			// on activation. If so, adopt it by renaming to the Intelligence slug.
-			// This prevents duplicate agents for the same user.
-			$owner_id    = get_current_user_id();
-			$owner_agent = $agents_repo->get_by_owner_id( $owner_id );
-			$adopted     = false;
-
-			if ( $owner_agent && ! empty( $owner_agent['agent_slug'] ) && $owner_agent['agent_slug'] !== $agent_slug ) {
-				$rename = Intelligence_Ability_Invoker::invoke(
-					'datamachine/rename-agent',
-					array(
-						'old_slug' => $owner_agent['agent_slug'],
-						'new_slug' => $agent_slug,
-					)
-				);
-
-				if ( $rename['ok'] && ! empty( $rename['result']['success'] ) ) {
-					$agent_id = (int) $owner_agent['agent_id'];
-					$adopted  = true;
-					$message  = sprintf(
-						"Adopted existing agent '%s' as '%s'. All memory and context preserved.",
-						$owner_agent['agent_slug'],
-						$agent_slug
-					);
-
-					// Set intelligence_kit flag on the adopted agent.
-					$agent_config                     = $owner_agent['agent_config'] ?? array();
-					$agent_config['intelligence_kit'] = true;
-					$agents_repo->update_agent( $agent_id, array( 'agent_config' => $agent_config ) );
-				}
-			}
-
-			if ( ! $adopted ) {
-				// No existing agent to adopt — create a fresh one.
-				$create = Intelligence_Ability_Invoker::invoke(
-					'datamachine/create-agent',
-					array(
-						'agent_slug'   => $agent_slug,
-						'agent_name'   => $display_name,
-						'owner_id'     => $owner_id,
-						'agent_config' => array( 'intelligence_kit' => true ),
-					)
-				);
-
-				if ( ! $create['ok'] ) {
-					// Preserve the exact pre-refactor message for the
-					// not-registered case (used by operator error reports).
-					$error = Intelligence_Ability_Invoker::REASON_WP_ERROR === $create['reason']
-						? "Failed to create agent: {$create['error']}"
-						: 'datamachine/create-agent ability not available.';
-					return array(
-						'success' => false,
-						'error'   => $error,
-					);
-				}
-
-				$create_result = $create['result'];
-				if ( empty( $create_result['success'] ) ) {
-					$error = $create_result['error'] ?? 'Unknown error';
-					return array(
-						'success' => false,
-						'error'   => "Failed to create agent: {$error}",
-					);
-				}
-
-				$agent_id = $create_result['agent_id'] ?? 0;
-				$message  = "Agent '{$agent_slug}' provisioned with SOUL.md and USER.md.";
-			}
-		}
-
-		// Now that the agent exists with intelligence_kit flag, persist config.
-		// This must happen after agent creation/flagging so resolve_slug() works.
 		$config_updates = array();
-
 		if ( ! empty( $input['context_servers'] ) && is_array( $input['context_servers'] ) ) {
 			$config_updates['context_servers'] = $input['context_servers'];
 		}
-
 		if ( ! empty( $team ) ) {
 			$config_updates['team'] = $team;
 		}
@@ -248,25 +150,91 @@ class Intelligence_AgentProvisionAbility {
 			$config_updates['subscriptions'] = $subscriptions;
 		}
 
-		if ( ! empty( $config_updates ) ) {
-			Intelligence_Config::update( $config_updates, $agent_slug );
+		$agents_repo = new \DataMachine\Core\Database\Agents\Agents();
+		$owner_id    = get_current_user_id();
+
+		if ( '' !== $requested_slug ) {
+			$agent = $agents_repo->get_by_slug( $requested_slug );
+			if ( ! $agent ) {
+				return array(
+					'success' => false,
+					'error'   => "Agent '{$requested_slug}' not found.",
+				);
+			}
+		} else {
+			$agent = $owner_id ? $agents_repo->get_by_owner_id( $owner_id ) : null;
 		}
 
-		// Write SOUL.md (scaffold only — user owns it after this).
-		// Best-effort: if the write ability isn't registered the agent is
-		// still provisioned and callers get a usable record.
-		$soul_content = intelligence_generate_soul( $agent_slug, $display_name, $organization );
-		Intelligence_Ability_Invoker::invoke(
-			'datamachine/write-agent-file',
-			array(
-				'filename' => 'SOUL.md',
-				'content'  => $soul_content,
-			)
-		);
+		if ( $agent && ! empty( $agent['agent_slug'] ) ) {
+			$agent_slug = (string) $agent['agent_slug'];
+			$agent_id   = (int) $agent['agent_id'];
 
-		// Write USER.md.
-		if ( function_exists( 'intelligence_write_user_file' ) ) {
-			intelligence_write_user_file( $agent_slug );
+			$agent_config = $agent['agent_config'] ?? array();
+			if ( empty( $agent_config['intelligence_kit'] ) ) {
+				$agent_config['intelligence_kit'] = true;
+				$agents_repo->update_agent( $agent_id, array( 'agent_config' => $agent_config ) );
+			}
+
+			$message = "Intelligence enabled on agent '{$agent_slug}'.";
+		} else {
+			if ( '' === $username ) {
+				$user     = wp_get_current_user();
+				$username = sanitize_title( (string) ( $user->user_login ?? '' ) );
+			}
+
+			if ( '' === $username ) {
+				return array(
+					'success' => false,
+					'error'   => 'Username is required to name a new agent.',
+				);
+			}
+
+			$agent_slug   = 'intelligence-' . $username;
+			$display_name = (string) ( $input['name'] ?? '' );
+			$display_name = '' !== $display_name ? $display_name : $username;
+
+			// Identity config is stored at creation so Data Machine's scaffold
+			// filters render SOUL.md and USER.md with it.
+			$agent_config = array( 'intelligence_kit' => true );
+			if ( ! empty( $config_updates ) ) {
+				$agent_config['intelligence'] = $config_updates;
+			}
+
+			$create = Intelligence_Ability_Invoker::invoke(
+				'datamachine/create-agent',
+				array(
+					'agent_slug'   => $agent_slug,
+					'agent_name'   => $display_name,
+					'owner_id'     => $owner_id,
+					'agent_config' => $agent_config,
+				)
+			);
+
+			if ( ! $create['ok'] ) {
+				$error = Intelligence_Ability_Invoker::REASON_WP_ERROR === $create['reason']
+					? "Failed to create agent: {$create['error']}"
+					: 'datamachine/create-agent ability not available.';
+				return array(
+					'success' => false,
+					'error'   => $error,
+				);
+			}
+
+			$create_result = $create['result'];
+			if ( empty( $create_result['success'] ) ) {
+				$error = $create_result['error'] ?? 'Unknown error';
+				return array(
+					'success' => false,
+					'error'   => "Failed to create agent: {$error}",
+				);
+			}
+
+			$agent_id = (int) ( $create_result['agent_id'] ?? 0 );
+			$message  = "Agent '{$agent_slug}' created with Intelligence enabled.";
+		}
+
+		if ( ! empty( $config_updates ) ) {
+			Intelligence_Config::update( $config_updates, $agent_slug );
 		}
 
 		$config = Intelligence_Config::get( $agent_slug );
