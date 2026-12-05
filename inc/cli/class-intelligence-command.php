@@ -31,8 +31,8 @@ if ( ! class_exists( 'Intelligence_Provider_Diagnostics' ) ) {
  *     # Federated search across wiki, memory, and remote sources
  *     wp intelligence search "code reviews" --in=github,wiki
  *
- *     # Provision an agent
- *     wp intelligence setup --username=jdoe --team="Platform" --role="Developer"
+ *     # Enable Intelligence on your agent (created if you have none)
+ *     wp intelligence setup --team="Platform" --role="Developer"
  *
  *     # View or update config
  *     wp intelligence config
@@ -1395,15 +1395,23 @@ class Intelligence_Command {
 	}
 
 	/**
-	 * Provision an Intelligence agent.
+	 * Enable Intelligence on an agent.
+	 *
+	 * Targets --agent, else the current user's existing agent. Existing agents
+	 * keep their slug, name, SOUL.md and USER.md; setup sets the
+	 * intelligence_kit flag and saves the given config. When the user has no
+	 * agent, a new one is created with the Intelligence SOUL.md/USER.md scaffold.
 	 *
 	 * ## OPTIONS
 	 *
-	 * --username=<username>
-	 * : Username (used as agent slug).
+	 * [--agent=<slug>]
+	 * : Existing agent to enable Intelligence on. Defaults to the current user's agent.
+	 *
+	 * [--username=<username>]
+	 * : Names a new agent (intelligence-<username>). Defaults to the current user's login. Ignored for existing agents.
 	 *
 	 * [--name=<name>]
-	 * : Display name. Defaults to username.
+	 * : Display name for a new agent. Defaults to username. Ignored for existing agents.
 	 *
 	 * [--team=<team>]
 	 * : Team name (e.g., "Platform").
@@ -1422,28 +1430,26 @@ class Intelligence_Command {
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     wp intelligence setup --username=jdoe --team="Platform" --role="Developer"
+	 *     # Enable Intelligence on your existing agent (or create one)
+	 *     wp intelligence setup --team="Platform" --role="Developer"
+	 *
+	 *     # Enable Intelligence on a specific agent
+	 *     wp intelligence setup --agent=my-agent --organization="Acme"
+	 *
+	 *     # Name the agent created when you have none
+	 *     wp intelligence setup --username=jdoe --name="Jane"
 	 *
 	 * @param array $args       Positional arguments.
 	 * @param array $assoc_args Named arguments.
 	 */
 	public function setup( $args, $assoc_args ) {
-		$username     = $assoc_args['username'] ?? '';
-		$name         = $assoc_args['name'] ?? $username;
-		$team         = $assoc_args['team'] ?? '';
-		$role         = $assoc_args['role'] ?? '';
-		$organization = $assoc_args['organization'] ?? '';
-
-		if ( empty( $username ) ) {
-			WP_CLI::error( 'Username is required: --username=<username>' );
-		}
-
 		$input = array(
-			'username'     => $username,
-			'name'         => $name,
-			'team'         => $team,
-			'role'         => $role,
-			'organization' => $organization,
+			'agent'        => $assoc_args['agent'] ?? '',
+			'username'     => $assoc_args['username'] ?? '',
+			'name'         => $assoc_args['name'] ?? '',
+			'team'         => $assoc_args['team'] ?? '',
+			'role'         => $assoc_args['role'] ?? '',
+			'organization' => $assoc_args['organization'] ?? '',
 		);
 
 		if ( ! empty( $assoc_args['context-server'] ) ) {
@@ -1477,7 +1483,7 @@ class Intelligence_Command {
 	 * ## OPTIONS
 	 *
 	 * [--username=<username>]
-	 * : Username. Defaults to agent slug.
+	 * : Username. Defaults to the agent owner's login.
 	 *
 	 * [--no-merge]
 	 * : Replace existing subscriptions instead of merging.

@@ -49,7 +49,7 @@ All abilities are registered with `wp_register_ability()` from `inc/abilities/re
 |---|---|
 | `intelligence/discover` | Connect to context servers and discover team, role, and subscriptions. |
 | `intelligence/update-config` | Update per-agent config: team, role, subscriptions, and context servers. |
-| `intelligence/provision-agent` | Create a Data Machine agent for Intelligence. Requires Data Machine. |
+| `intelligence/provision-agent` | Enable Intelligence on a Data Machine agent (`agent`, else the current user's agent, else a newly created one) and save its Intelligence config. Requires Data Machine. |
 
 Destructive wiki abilities accept `preview: true` to stage the change as a Data Machine pending action instead of applying it.
 
