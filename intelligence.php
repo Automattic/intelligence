@@ -12,6 +12,7 @@
  * Requires at least: 6.9
  * Tested up to: 6.9
  * Requires PHP: 8.1
+ * Update URI: https://github.com/Automattic/intelligence
  *
  * @package Intelligence
  * @since 1.0.0
