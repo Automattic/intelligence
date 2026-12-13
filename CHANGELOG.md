@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.0] - 2026-12-13
+
+### Added
+- make agent conversation history searchable and readable
+
 ## [1.0.1] - 2026-12-05
 
 ### Fixed
