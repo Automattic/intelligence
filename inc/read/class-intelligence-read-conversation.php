@@ -44,8 +44,8 @@ final class Intelligence_Read_Conversation {
 		}
 
 		$sequence = $target['sequence'];
-		$cursor   = max( 0, $sequence - 1 - self::BEFORE );
-		$limit    = $sequence - $cursor + self::AFTER;
+		$cursor   = (int) max( 0, $sequence - 1 - self::BEFORE );
+		$limit    = (int) ( $sequence - $cursor + self::AFTER );
 		$input    = array(
 			'session_id' => $target['session_id'],
 			'cursor'     => $cursor,
@@ -83,7 +83,7 @@ final class Intelligence_Read_Conversation {
 			return $error( 'Could not read the conversation window.' );
 		}
 
-		$messages = is_array( $page ) && is_array( $page['messages'] ?? null ) ? array_slice( $page['messages'], 0, $limit ) : array();
+		$messages = is_array( $page ) ? array_slice( $page['messages'], 0, $limit ) : array();
 		if ( ! array_key_exists( $sequence - $cursor - 1, $messages ) ) {
 			return $error( $missing );
 		}
