@@ -147,6 +147,7 @@ abstract class Intelligence_Wiki_Ability_Base {
 	}
 
 	public static function register(): void {
+		require_once dirname( __DIR__ ) . '/class-intelligence-ability-registration.php';
 		$register = static function (): void {
 			$config        = static::config();
 			$input_schema  = static::input_schema();
@@ -162,7 +163,7 @@ abstract class Intelligence_Wiki_Ability_Base {
 				Intelligence_Ability_Invoker::register_internal_callback( static::NAME, array( static::class, 'execute' ), $input_schema );
 			}
 
-			wp_register_ability(
+			Intelligence_Ability_Registration::ability(
 				static::NAME,
 				array(
 					'label'               => $config['label'],

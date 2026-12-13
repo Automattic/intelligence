@@ -494,7 +494,8 @@ class Intelligence_Search {
 					'counts'     => array(
 						'results' => count( $ranked ),
 					),
-					'documents'  => $ranked,
+					// Conversation titles and refs are owner-only, not site-wide audit data.
+					'documents'  => array_filter( $ranked, static fn( array $result ): bool => 'conversations' !== ( $result['source_type'] ?? '' ) ),
 				)
 			);
 		}
@@ -887,7 +888,9 @@ class Intelligence_Search {
 		}
 
 		$discovered = Intelligence_Search_Abilities::discover();
-		$slugs      = array();
+		// A conversation-only query must never fall through to an MCP provider
+		// just because no local conversation store is configured.
+		$slugs = array( 'conversations' );
 		foreach ( $discovered as $candidate ) {
 			if ( ! empty( $candidate['slug'] ) ) {
 				$slugs[] = (string) $candidate['slug'];

@@ -28,4 +28,4 @@ homeboy review lint intelligence --path /path/to/intelligence
 homeboy review test intelligence --path /path/to/intelligence
 ```
 
-The cross-plugin remote-search gate, `tests/integration/remote-workflow-fanout-smoke.php`, gets its Agents API checkout from the pinned `agents-api` validation dependency, so `homeboy review test intelligence` runs it without extra setup. Setting `AGENTS_API_PATH` runs it directly against another checkout.
+The cross-plugin remote-search gate, `tests/integration/remote-workflow-fanout-smoke.php`, gets its Agents API checkout from the pinned `agents-api` validation dependency, so `homeboy review test intelligence` runs it without extra setup. The conversation source round-trip smoke, `tests/read/conversation-source-smoke.php`, uses the same pinned checkout to exercise the upstream session abilities. Set `AGENTS_API_PATH` to run either smoke directly.

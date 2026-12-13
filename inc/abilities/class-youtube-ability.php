@@ -60,7 +60,8 @@ class Intelligence_YouTubeAbility {
 				Intelligence_Ability_Invoker::register_internal_callback( 'intelligence/youtube', array( self::class, 'execute' ) );
 			}
 
-			wp_register_ability(
+			require_once __DIR__ . '/class-intelligence-ability-registration.php';
+			Intelligence_Ability_Registration::ability(
 				'intelligence/youtube',
 				array(
 					'label'               => __( 'YouTube', 'intelligence' ),

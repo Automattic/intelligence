@@ -14,6 +14,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-intelligence-conversation-source.php';
+
 class Intelligence_Source_Inventory {
 
 	/**
@@ -271,20 +273,42 @@ class Intelligence_Source_Inventory {
 		return $rows;
 	}
 
+	/** Report the bundled conversation source even when Agents API is inactive. */
+	public static function conversation_row(): array {
+		$search = Intelligence_Conversation_Source::is_searchable();
+		$read   = null !== Intelligence_Conversation_Source::ability( Intelligence_Conversation_Source::READ_ABILITY );
+		$slug   = Intelligence_Conversation_Source::SLUG;
+		return array(
+			'id'           => 'ability/' . $slug,
+			'kind'         => 'ability',
+			'name'         => $slug,
+			'label'        => Intelligence_Conversation_Source::LABEL,
+			'provider'     => $slug,
+			'server'       => '',
+			'status'       => $search ? 'available' : 'not-configured',
+			'search'       => $search,
+			'read'         => $search && $read,
+			'configured'   => $search,
+			'dynamic'      => false,
+			'subscription' => null,
+			'details'      => $search ? 'Owner-scoped Agents API conversation history.' : 'Requires Agents API conversation search and a searchable conversation store.',
+		);
+	}
+
 	/**
 	 * First-party searchable ability rows.
 	 *
 	 * @return array<int,array>
 	 */
 	private static function ability_rows(): array {
+		$rows = array( self::conversation_row() );
 		if ( ! class_exists( 'Intelligence_Search_Abilities' ) ) {
-			return array();
+			return $rows;
 		}
 
-		$rows = array();
 		foreach ( Intelligence_Search_Abilities::discover() as $candidate ) {
 			$slug = (string) ( $candidate['slug'] ?? '' );
-			if ( '' === $slug ) {
+			if ( '' === $slug || Intelligence_Conversation_Source::SLUG === $slug ) {
 				continue;
 			}
 

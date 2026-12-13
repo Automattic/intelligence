@@ -46,7 +46,8 @@ class Intelligence_SearchAbility {
 	 */
 	private function register(): void {
 		$register = function () {
-			wp_register_ability(
+			require_once __DIR__ . '/class-intelligence-ability-registration.php';
+			Intelligence_Ability_Registration::ability(
 				'intelligence/search',
 				array(
 					'label'               => __( 'Federated Search', 'intelligence' ),

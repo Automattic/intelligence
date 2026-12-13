@@ -10,8 +10,9 @@
  * Discovery is convention-driven but bounded: a registered ability whose
  * `input_schema.properties.action.enum` contains `'search'` qualifies only
  * when Intelligence explicitly registered an internal callback for it. No
- * provider names are hardcoded, and the dispatcher does not reflect protected
- * `WP_Ability` internals to find callbacks.
+ * generic provider callbacks are inferred from protected `WP_Ability` internals.
+ * The bundled conversation source explicitly uses the Agents API ability's
+ * public permission-checked entry point.
  *
  * @package Intelligence\Search
  * @since 1.0.0
@@ -20,6 +21,8 @@
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
+
+require_once __DIR__ . '/../class-intelligence-conversation-source.php';
 
 /**
  * First-party ability search dispatcher.
@@ -147,12 +150,12 @@ class Intelligence_Search_Abilities {
 	}
 
 	/**
-	 * Discover registered abilities whose input schema exposes a
-	 * `search` action. Convention-only — no hardcoded allow-list.
+	 * Discover the bundled conversation source and registered abilities with
+	 * an internal callback and a `search` action.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @return array[] List of { id, slug, label, callback } candidates.
+	 * @return array[] List of { id, slug, label, callback? } candidates.
 	 */
 	public static function discover(): array {
 		if ( ! function_exists( 'wp_get_abilities' ) ) {
@@ -170,6 +173,20 @@ class Intelligence_Search_Abilities {
 			$id = (string) $id;
 
 			if ( in_array( $id, self::EXCLUDED_ABILITY_IDS, true ) ) {
+				continue;
+			}
+
+			// Conversation search has its own input contract and must use the
+			// public, permission-checked ability rather than an internal callback.
+			if ( Intelligence_Conversation_Source::SEARCH_ABILITY === $id ) {
+				if ( ! Intelligence_Conversation_Source::is_searchable() ) {
+					continue;
+				}
+				$candidates[] = array(
+					'id'    => $id,
+					'slug'  => Intelligence_Conversation_Source::SLUG,
+					'label' => Intelligence_Conversation_Source::LABEL,
+				);
 				continue;
 			}
 
@@ -218,6 +235,10 @@ class Intelligence_Search_Abilities {
 	 * @return array { results: array[], error: string }
 	 */
 	private static function search_ability( array $candidate, string $query, int $per_source, array $window = array() ): array {
+		if ( Intelligence_Conversation_Source::SEARCH_ABILITY === $candidate['id'] ) {
+			return self::search_conversations( $query, $per_source, $window );
+		}
+
 		$slug  = (string) $candidate['slug'];
 		$label = (string) $candidate['label'];
 
@@ -302,6 +323,64 @@ class Intelligence_Search_Abilities {
 			'results' => $normalized,
 			'error'   => '',
 		);
+	}
+
+	/** Search the caller's conversation history through the Agents API ability. */
+	private static function search_conversations( string $query, int $limit, array $window ): array {
+		$outcome = array( 'results' => array(), 'error' => '' );
+		$ability = Intelligence_Conversation_Source::ability( Intelligence_Conversation_Source::SEARCH_ABILITY );
+		if ( ! $ability ) {
+			$outcome['error'] = 'Conversation search is not configured.';
+			return $outcome;
+		}
+
+		$input = array( 'query' => $query, 'limit' => min( 100, $limit ) );
+		foreach ( array( 'after' => 'since', 'before' => 'until' ) as $bound => $field ) {
+			$timestamp = strtotime( (string) ( $window[ $bound ] ?? '' ) );
+			if ( false !== $timestamp ) {
+				$input[ $field ] = gmdate( 'Y-m-d H:i:s', $timestamp );
+			}
+		}
+
+		try {
+			$response = $ability->execute( $input );
+		} catch ( \Throwable $e ) {
+			$outcome['error'] = 'Conversation search failed.';
+			return $outcome;
+		}
+		if ( is_wp_error( $response ) ) {
+			$outcome['error'] = $response->get_error_message();
+			return $outcome;
+		}
+		if ( ! is_array( $response ) || ! is_array( $response['hits'] ?? null ) ) {
+			$outcome['error'] = 'invalid-response';
+			return $outcome;
+		}
+
+		foreach ( array_slice( $response['hits'], 0, $input['limit'] ) as $hit ) {
+			if ( ! is_array( $hit ) || ! is_string( $hit['session_id'] ?? null ) || ! is_int( $hit['sequence'] ?? null ) ) {
+				continue;
+			}
+			$id = $hit['session_id'] . '#' . $hit['sequence'];
+			if ( null === Intelligence_Conversation_Source::parse_id( $id ) ) {
+				continue;
+			}
+			$outcome['results'][] = Intelligence_Search_Result::build(
+				array(
+					'source_type'  => Intelligence_Conversation_Source::SLUG,
+					'source_label' => Intelligence_Conversation_Source::LABEL,
+					'id'           => $id,
+					'read_ref'     => 'conversation:' . $id,
+					'title'        => (string) ( $hit['title'] ?? '' ),
+					'snippet'      => (string) ( $hit['snippet'] ?? '' ),
+					'timestamp'    => empty( $hit['created_gmt'] ) ? '' : $hit['created_gmt'] . ' UTC',
+					'score'        => $hit['score'] ?? 0.5,
+					'access'       => array( 'source_visibility' => 'source-restricted' ),
+					'meta'         => array_intersect_key( $hit, array_flip( array( 'agent_slug', 'context', 'role', 'item_id' ) ) ),
+				)
+			);
+		}
+		return $outcome;
 	}
 
 	/**

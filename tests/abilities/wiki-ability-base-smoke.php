@@ -75,7 +75,24 @@ $intel_using_stubbed_abilities_api = false;
 if ( ! function_exists( 'wp_register_ability' ) ) {
 	$intel_using_stubbed_abilities_api = true;
 	function wp_register_ability( string $slug, array $config ): void {
+		if ( ! doing_action( 'wp_abilities_api_init' ) ) {
+			throw new RuntimeException( 'Core only permits public registration during wp_abilities_api_init.' );
+		}
 		$GLOBALS['__registered'][ $slug ] = $config;
+	}
+
+	final class WP_Abilities_Registry {
+		public static function get_instance(): self {
+			return new self();
+		}
+
+		public function is_registered( string $slug ): bool {
+			return isset( $GLOBALS['__registered'][ $slug ] );
+		}
+
+		public function register( string $slug, array $config ): void {
+			$GLOBALS['__registered'][ $slug ] = $config;
+		}
 	}
 }
 
@@ -364,10 +381,16 @@ TestTreeVerb::register();
 intel_assert( ! isset( $GLOBALS['__registered']['test/tree'] ), 'register deferred — not called yet' );
 intel_assert( isset( $GLOBALS['__actions']['wp_abilities_api_init'] ), 'add_action called for wp_abilities_api_init' );
 
-// Fire the deferred callback and confirm it ran.
+// Fire the deferred callback within the registration action.
+$GLOBALS['__doing_action'] = 'wp_abilities_api_init';
+$GLOBALS['__did_action']['wp_abilities_api_init'] = 1;
 foreach ( $GLOBALS['__actions']['wp_abilities_api_init'] as $cb ) {
 	$cb();
 }
 intel_assert( isset( $GLOBALS['__registered']['test/tree'] ), 'deferred callback ran → ability registered' );
+
+$GLOBALS['__doing_action'] = '';
+TestDeleteVerb::register();
+intel_assert( isset( $GLOBALS['__registered']['test/delete'] ), 'late-loaded ability registers after the public hook closes' );
 
 echo "\nAll wiki-ability-base smoke tests passed.\n";

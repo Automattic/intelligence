@@ -55,8 +55,7 @@ function wp_register_ability( string $slug, array $config ): void {
 	$GLOBALS['intel_registered_abilities'][ $slug ] = $config;
 }
 function doing_action( string $hook ): bool {
-	unset( $hook );
-	return false;
+	return 'wp_abilities_api_init' === $hook;
 }
 function did_action( string $hook ): bool {
 	unset( $hook );

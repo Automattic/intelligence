@@ -83,9 +83,14 @@ class Intelligence_Search_Remote {
 			return self::search_inline( $query, $opts, $foreground );
 		}
 		if ( ! empty( $foreground ) ) {
-			$done                                  = array_map( static fn( callable $task ): array => (array) $task(), $foreground );
-			$opts['_intelligence_initial_results'] = array_merge( ...array_values( array_map( static fn( array $lane ): array => (array) ( $lane['results'] ?? array() ), $done ) ) );
-			$opts['_intelligence_initial_stats']   = array_merge( ...array_values( array_map( static fn( array $lane ): array => (array) ( $lane['stats'] ?? array() ), $done ) ) );
+			$done    = array_map( static fn( callable $task ): array => (array) $task(), $foreground );
+			$results = array_merge( ...array_values( array_map( static fn( array $lane ): array => (array) ( $lane['results'] ?? array() ), $done ) ) );
+			$stats   = array_merge( ...array_values( array_map( static fn( array $lane ): array => (array) ( $lane['stats'] ?? array() ), $done ) ) );
+			// Remote branches and continuations don't carry Agents API ownership.
+			// Keep private conversation evidence in the foreground response only.
+			$opts['_intelligence_initial_results'] = array_values( array_filter( $results, static fn( array $result ): bool => 'conversations' !== ( $result['source_type'] ?? '' ) ) );
+			unset( $stats['conversations'] );
+			$opts['_intelligence_initial_stats'] = $stats;
 
 			return array( 'foreground' => $done ) + self::search( $query, $opts );
 		}
