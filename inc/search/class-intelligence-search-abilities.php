@@ -327,15 +327,24 @@ class Intelligence_Search_Abilities {
 
 	/** Search the caller's conversation history through the Agents API ability. */
 	private static function search_conversations( string $query, int $limit, array $window ): array {
-		$outcome = array( 'results' => array(), 'error' => '' );
+		$outcome = array(
+			'results' => array(),
+			'error'   => '',
+		);
 		$ability = Intelligence_Conversation_Source::ability( Intelligence_Conversation_Source::SEARCH_ABILITY );
 		if ( ! $ability ) {
 			$outcome['error'] = 'Conversation search is not configured.';
 			return $outcome;
 		}
 
-		$input = array( 'query' => $query, 'limit' => min( 100, $limit ) );
-		foreach ( array( 'after' => 'since', 'before' => 'until' ) as $bound => $field ) {
+		$input = array(
+			'query' => $query,
+			'limit' => min( 100, $limit ),
+		);
+		foreach ( array(
+			'after'  => 'since',
+			'before' => 'until',
+		) as $bound => $field ) {
 			$timestamp = strtotime( (string) ( $window[ $bound ] ?? '' ) );
 			if ( false !== $timestamp ) {
 				$input[ $field ] = gmdate( 'Y-m-d H:i:s', $timestamp );

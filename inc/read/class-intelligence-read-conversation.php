@@ -28,7 +28,11 @@ final class Intelligence_Read_Conversation {
 		$error  = static fn( string $message ): array => Intelligence_Read_Envelope::error(
 			$ref,
 			$message,
-			array( 'source' => $source, 'tool' => $tool, 'via' => Intelligence_Read_Envelope::VIA_LOCAL )
+			array(
+				'source' => $source,
+				'tool'   => $tool,
+				'via'    => Intelligence_Read_Envelope::VIA_LOCAL,
+			)
 		);
 		if ( null === $target ) {
 			return $error( 'Expected conversation:<session_id>#<positive sequence>.' );
@@ -42,7 +46,11 @@ final class Intelligence_Read_Conversation {
 		$sequence = $target['sequence'];
 		$cursor   = max( 0, $sequence - 1 - self::BEFORE );
 		$limit    = $sequence - $cursor + self::AFTER;
-		$input    = array( 'session_id' => $target['session_id'], 'cursor' => $cursor, 'limit' => $limit );
+		$input    = array(
+			'session_id' => $target['session_id'],
+			'cursor'     => $cursor,
+			'limit'      => $limit,
+		);
 		$missing  = 'Conversation message not found or not accessible.';
 
 		try {

@@ -41,6 +41,9 @@ final class Intelligence_Conversation_Source {
 			return null;
 		}
 		$sequence = filter_var( $matches[2], FILTER_VALIDATE_INT );
-		return false === $sequence ? null : array( 'session_id' => $matches[1], 'sequence' => $sequence );
+		return false === $sequence ? null : array(
+			'session_id' => $matches[1],
+			'sequence'   => $sequence,
+		);
 	}
 }
