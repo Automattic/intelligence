@@ -27,7 +27,8 @@ class Intelligence_CorpusStatusAbility {
 
 	private function register(): void {
 		$register = function (): void {
-			wp_register_ability(
+			require_once __DIR__ . '/class-intelligence-ability-registration.php';
+			Intelligence_Ability_Registration::ability(
 				'intelligence/corpus-status',
 				array(
 					'label'               => __( 'Corpus Status', 'intelligence' ),

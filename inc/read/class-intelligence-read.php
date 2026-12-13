@@ -23,6 +23,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/../class-intelligence-conversation-source.php';
+require_once __DIR__ . '/class-intelligence-read-conversation.php';
+
 /**
  * Read orchestrator.
  *
@@ -125,6 +128,10 @@ final class Intelligence_Read {
 		$pre_read = apply_filters( 'intelligence_pre_read_ref', null, $ref, $parsed, $opts );
 		if ( is_array( $pre_read ) ) {
 			return $pre_read;
+		}
+
+		if ( Intelligence_Read_Ref_Parser::KIND_SOURCE_ID === $kind && in_array( $parsed['source'], array( 'conversation', Intelligence_Conversation_Source::SLUG ), true ) ) {
+			return Intelligence_Read_Conversation::read( $parsed );
 		}
 
 		// Local lane — wiki/memory scheme or home-host URL.

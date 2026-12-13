@@ -27,7 +27,8 @@ class Intelligence_CorpusAuditAbility {
 
 	private function register(): void {
 		$register = function (): void {
-			wp_register_ability(
+			require_once __DIR__ . '/class-intelligence-ability-registration.php';
+			Intelligence_Ability_Registration::ability(
 				'intelligence/corpus-audit',
 				array(
 					'label'               => __( 'Corpus Audit Events', 'intelligence' ),

@@ -95,6 +95,8 @@ final class Intelligence_Read_Ref_Parser {
 			$id = $ref;
 			if ( str_starts_with( $ref, $force_src . ':' ) ) {
 				$id = substr( $ref, strlen( $force_src ) + 1 );
+			} elseif ( 'conversations' === strtolower( $force_src ) && str_starts_with( $ref, 'conversation:' ) ) {
+				$id = substr( $ref, strlen( 'conversation:' ) );
 			}
 			$kind = in_array( strtolower( $force_src ), self::LOCAL_SCHEMES, true )
 				? self::KIND_LOCAL_REF

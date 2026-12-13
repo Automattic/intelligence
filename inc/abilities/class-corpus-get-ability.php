@@ -68,7 +68,8 @@ class Intelligence_Corpus_Get_Ability {
 
 	private function register(): void {
 		$register = function () {
-			wp_register_ability(
+			require_once __DIR__ . '/class-intelligence-ability-registration.php';
+			Intelligence_Ability_Registration::ability(
 				self::NAME,
 				array(
 					'label'               => __( 'Get Corpus', 'intelligence' ),

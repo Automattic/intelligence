@@ -38,7 +38,8 @@ final class Intelligence_Explain_Ability {
 	 */
 	private function register(): void {
 		$register = static function (): void {
-			wp_register_ability(
+			require_once __DIR__ . '/class-intelligence-ability-registration.php';
+			Intelligence_Ability_Registration::ability(
 				'intelligence/explain',
 				array(
 					'label'               => __( 'Explain Ref', 'intelligence' ),

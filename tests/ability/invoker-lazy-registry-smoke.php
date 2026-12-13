@@ -25,12 +25,14 @@ $GLOBALS['__registered'] = array();
 
 function add_action( string $hook, callable $callback ): void { $GLOBALS['__actions'][ $hook ][] = $callback; }
 function did_action( string $hook ): int { return (int) ( $GLOBALS['__did_action'][ $hook ] ?? 0 ); }
-function doing_action( string $_hook ): bool { return false; }
+function doing_action( string $hook ): bool { return ( $GLOBALS['__doing_action'] ?? '' ) === $hook; }
 function do_action( string $hook, ...$args ): void {
 	$GLOBALS['__did_action'][ $hook ] = did_action( $hook ) + 1;
+	$GLOBALS['__doing_action'] = $hook;
 	foreach ( $GLOBALS['__actions'][ $hook ] ?? array() as $callback ) {
 		$callback( ...$args );
 	}
+	unset( $GLOBALS['__doing_action'] );
 }
 function wp_register_ability( string $name, array $_args ): void { $GLOBALS['__registered'][] = $name; }
 function is_wp_error( $value ): bool { return $value instanceof WP_Error; }

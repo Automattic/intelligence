@@ -32,7 +32,8 @@ class Intelligence_AgentProvisionAbility {
 
 	private function register(): void {
 		$register = function () {
-			wp_register_ability(
+			require_once __DIR__ . '/class-intelligence-ability-registration.php';
+			Intelligence_Ability_Registration::ability(
 				'intelligence/provision-agent',
 				array(
 					'label'               => __( 'Provision Intelligence Agent', 'intelligence' ),

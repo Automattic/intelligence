@@ -93,6 +93,12 @@ Canonical `access.source_visibility` values are `public`, `private-site`, `inter
 
 `unknown` preserves old/unannotated data without pretending it is public. Generated wiki content should pass the most restrictive source visibility it used so public surfaces do not downgrade private or internal source material into public citations.
 
+## Conversation history
+
+Use `wp intelligence search planning --in=conversations` (or pass `sources: ["conversations"]` to `intelligence/search`) to search the calling principal’s conversation history in the current site workspace. The source requires the Agents API conversation search ability and a searchable store, such as its opt-in table backend. `wp intelligence sources doctor --provider=conversations` reports whether the source is configured.
+
+Each hit carries a `conversation:<session_id>#<sequence>` ref. Pass it to `intelligence/read` to get the matched message, up to three preceding messages, and up to five following messages. The JSON body lists the messages in order, starting at `metadata.first_sequence`. Only the conversation owner can read the ref. Conversation hits appear in the initial search response but are not persisted in remote search continuations.
+
 ## Read request shape
 
 `intelligence/read` takes one `ref` or a list of `refs`. A ref can be a URL, a local ref (`wiki:<path>`, `memory:<file>`), or a provider ref (`<source>:<id>`). Optional fields are `source`, `agent_slug`, `server`, and `extra`.

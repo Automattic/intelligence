@@ -32,18 +32,8 @@ require_once __DIR__ . '/class-corpus-list-ability.php';
 require_once __DIR__ . '/class-corpus-get-ability.php';
 require_once __DIR__ . '/class-agent-provision-ability.php';
 require_once __DIR__ . '/class-discover-ability.php';
-// Wiki abilities are registered as granular per-verb abilities (one
-// WP_Ability per verb) to match the WP core Abilities API contract -
-// static schemas, coherent annotations, tree/list/search/move/upsert/
-// observe/chronology/read/create/update/delete each surface as their
-// own tool. See inc/abilities/wiki/register.php.
-require_once __DIR__ . '/wiki/register.php';
-require_once __DIR__ . '/class-corpus-retrieve-ability.php';
-// Wiki import subsystem — one ability + adapter filter. Loaded after
-// wiki/register.php because the import dispatcher delegates per-entity
-// writes to `intelligence/wiki-upsert` and `intelligence/wiki-observe`.
-require_once __DIR__ . '/import/register.php';
 require_once __DIR__ . '/class-youtube-ability.php';
+require_once __DIR__ . '/class-intelligence-ability-registration.php';
 
 /**
  * Register semantic ability categories.
@@ -57,7 +47,7 @@ require_once __DIR__ . '/class-youtube-ability.php';
  *
  * @since 1.0.0
  */
-add_action( 'wp_abilities_api_categories_init', function () {
+$register_categories = static function (): void {
 	$categories = array(
 		'intelligence-wiki'       => array(
 			'label'       => __( 'Intelligence — Wiki', 'intelligence' ),
@@ -86,9 +76,21 @@ add_action( 'wp_abilities_api_categories_init', function () {
 	);
 
 	foreach ( $categories as $slug => $meta ) {
-		wp_register_ability_category( $slug, $meta );
+		Intelligence_Ability_Registration::category( $slug, $meta );
 	}
-} );
+};
+
+if ( did_action( 'wp_abilities_api_categories_init' ) ) {
+	$register_categories();
+} else {
+	add_action( 'wp_abilities_api_categories_init', $register_categories );
+}
+
+// These loaders register immediately if the abilities window has already
+// closed, so set up their categories before including them.
+require_once __DIR__ . '/wiki/register.php';
+require_once __DIR__ . '/class-corpus-retrieve-ability.php';
+require_once __DIR__ . '/import/register.php';
 
 new Intelligence_SearchAbility();
 Intelligence_Corpus_Retrieve_Ability::register();

@@ -93,9 +93,11 @@ function intel_explain_cli_assert( bool $condition, string $message ): void {
 $GLOBALS['intel_explain_in_init'] = false;
 new Intelligence_Explain_Ability();
 intel_explain_cli_assert( empty( $GLOBALS['intel_explain_registered']['intelligence/explain'] ) && ! empty( $GLOBALS['intel_explain_actions']['wp_abilities_api_init'] ), 'ability registration defers before lifecycle init' );
+$GLOBALS['intel_explain_in_init'] = true;
 foreach ( $GLOBALS['intel_explain_actions']['wp_abilities_api_init'] as $callback ) {
 	$callback();
 }
+$GLOBALS['intel_explain_in_init'] = false;
 intel_explain_cli_assert( isset( $GLOBALS['intel_explain_registered']['intelligence/explain'] ), 'deferred ability registration completes at lifecycle init' );
 
 $command = new Intelligence_Command();

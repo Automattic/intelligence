@@ -2071,7 +2071,11 @@ class Intelligence_Command {
 			'details' => empty( $subscriptions ) ? 'No configured source subscriptions.' : sprintf( '%d subscription(s), %d provider(s)', count( $subscriptions ), count( $providers ) ),
 		);
 
-		if ( '' !== $provider_only && ! isset( $providers[ $provider_only ] ) ) {
+		if ( '' === $provider_only || Intelligence_Conversation_Source::SLUG === $provider_only ) {
+			$rows[] = Intelligence_Source_Inventory::conversation_row();
+		}
+
+		if ( '' !== $provider_only && Intelligence_Conversation_Source::SLUG !== $provider_only && ! isset( $providers[ $provider_only ] ) ) {
 			$rows[] = array(
 				'kind'    => 'provider',
 				'name'    => $provider_only,
