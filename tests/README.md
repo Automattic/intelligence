@@ -15,7 +15,9 @@ Run one smoke directly:
 php tests/wiki/frontend-contracts-smoke.php
 ```
 
-The runner skips the `wordpress_test_paths` (which need a booted WordPress) and the `test_path_excludes` globs from `homeboy.json`. Smokes that need Data Machine or Agents API get checkouts of the revisions pinned in `homeboy.json` `validation_dependencies`, exported as `<SLUG>_PATH` (for example `AGENTS_API_PATH`). An existing environment variable or a `.homeboy-dependencies/<slug>` checkout takes precedence; otherwise the pinned revision is fetched into a cache directory. When `wp` is not on `PATH`, the runner caches a checksum-verified WP-CLI phar.
+The runner skips the `wordpress_test_paths` (which need a booted WordPress) and the `test_path_excludes` globs from `homeboy.json`. Smokes that need Data Machine or Agents API get checkouts of the revisions pinned in `homeboy.json` `validation_dependencies`, exported as `<SLUG>_PATH` (for example `AGENTS_API_PATH`). An existing environment variable or a `.homeboy-dependencies/<slug>` checkout takes precedence; otherwise the pinned revision is fetched into a cache directory.
+
+The runner puts its cached, SHA-512-verified WP-CLI 2.12.0 shim first on `PATH`. Set `INTELLIGENCE_SMOKE_WP_CLI` to the path of a WP-CLI executable or `.phar` to override it. If the verified phar cannot be obtained and no override is set, the runner uses host `wp` only if `wp --version` succeeds. It logs the selected path and version to STDERR, or stops with a warning if no usable WP-CLI is available.
 
 `tests/wiki/frontend-contracts-smoke.php` reads `docs/frontend-contracts.md`, so keep its "Dedicated mode" and "Embedded section mode" wording when editing that page.
 
