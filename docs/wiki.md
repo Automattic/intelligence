@@ -172,6 +172,8 @@ The same per-item decision (`Intelligence_Wiki_Public_Read_Policy::can_read_wiki
 
 This is a WordPress-native privacy contract. It relies on roles/caps, post visibility/status, REST and ability permission callbacks, authenticated principal context, and source visibility provenance.
 
+The read-only result abilities `corpus-retrieve` (including results supplied through `intelligence_corpus_retrieve_results`), `wiki-brain-recent-signals`, `wiki-tree`, `wiki-timeline`, and `wiki-chronology` pass every returned page through `Intelligence_Wiki_Public_Read_Policy::filter_wiki_results()`, which pairs the source decision with a published-only status allowlist for principals that cannot read non-public statuses. Timeline events are withheld when any of their `source_page_ids` fails the same check, and `wiki-timeline` only honors `materialize` for principals that can `edit_pages` (or WP-CLI). On human surfaces the source decision applies in both visibility modes: restricted pages are dropped from front-end wiki queries (a singular view resolves to a 404), `/wp/v2/wiki/<id>` returns an authorization error, and the page is not oEmbed-able.
+
 Provenance records capture source lineage such as provider, source ID, URL, title, section, fetched timestamp, verification timestamp, confidence, and status.
 
 Freshness metadata captures refresh state such as last checked time, last source update time, source queries, topic IDs, stale reason, refresh priority, and whether new source material exists since the article was last updated.

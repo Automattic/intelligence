@@ -231,7 +231,7 @@ class Intelligence_Wiki_Brain_Recent_Signals_Ability extends Intelligence_Wiki_A
 		) );
 
 		$articles = array();
-		foreach ( $posts as $post ) {
+		foreach ( Intelligence_Wiki_Public_Read_Policy::filter_wiki_results( $posts )['items'] as $post ) {
 			$article = Intelligence_Wiki_Helpers::format_article( $post );
 			if ( ! self::article_is_in_scoped_root( $article, $root ) ) {
 				continue;

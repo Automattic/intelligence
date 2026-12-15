@@ -307,6 +307,9 @@ class Intelligence_Wiki_Chronology_Ability extends Intelligence_Wiki_Ability_Bas
 			$posts_updated                       = self::query_chronology_posts( $upd_args );
 		}
 
+		$posts_observed = Intelligence_Wiki_Public_Read_Policy::filter_wiki_results( $posts_observed, 'ID', 'post_status' )['items'];
+		$posts_updated  = Intelligence_Wiki_Public_Read_Policy::filter_wiki_results( $posts_updated, 'ID', 'post_status' )['items'];
+
 		$events = array();
 
 		if ( 'observed' === $mode || 'any' === $mode ) {
@@ -434,7 +437,7 @@ class Intelligence_Wiki_Chronology_Ability extends Intelligence_Wiki_Ability_Bas
 		foreach ( array_chunk( $ids, 1000 ) as $chunk ) {
 			$placeholders = implode( ', ', array_fill( 0, count( $chunk ), '%d' ) );
 			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
-			$query = "SELECT ID, post_title, post_name, post_parent, post_date_gmt, post_modified_gmt
+			$query = "SELECT ID, post_title, post_name, post_parent, post_status, post_date_gmt, post_modified_gmt
 				FROM {$wpdb->posts}
 				WHERE ID IN ({$placeholders})";
 			$sql   = $wpdb->prepare(

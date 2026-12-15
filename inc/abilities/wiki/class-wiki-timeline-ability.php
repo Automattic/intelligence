@@ -76,10 +76,15 @@ class Intelligence_Wiki_Timeline_Ability extends Intelligence_Wiki_Ability_Base 
 		}
 
 		$materialized = null;
+		$skipped      = false;
 		if ( ! empty( $input['materialize'] ) ) {
-			$materialized = Intelligence_Wiki_Timeline_Store::materialize_from_wiki( $input );
-			if ( empty( $materialized['success'] ) ) {
-				return $materialized;
+			if ( self::can_materialize() ) {
+				$materialized = Intelligence_Wiki_Timeline_Store::materialize_from_wiki( $input );
+				if ( empty( $materialized['success'] ) ) {
+					return $materialized;
+				}
+			} else {
+				$skipped = true;
 			}
 		}
 
@@ -89,7 +94,24 @@ class Intelligence_Wiki_Timeline_Ability extends Intelligence_Wiki_Ability_Base 
 				'scanned' => (int) $materialized['scanned'],
 				'written' => (int) $materialized['written'],
 			);
+		} elseif ( $skipped ) {
+			$result['materialized'] = array(
+				'skipped' => true,
+				'reason'  => 'requires_write_capability',
+			);
 		}
 		return $result;
+	}
+
+	/**
+	 * Materialization writes timeline rows, so it needs a write-capable
+	 * principal; read-only callers just read stored events.
+	 */
+	private static function can_materialize(): bool {
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			return true;
+		}
+
+		return function_exists( 'current_user_can' ) && current_user_can( 'edit_pages' );
 	}
 }
