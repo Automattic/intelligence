@@ -110,9 +110,10 @@ class Intelligence_Wiki_Graph_Related_Entities_Ability extends Intelligence_Wiki
 		$limit   = max( 1, min( 100, (int) ( $input['limit'] ?? 20 ) ) );
 		$related = Intelligence_Wiki_Graph_Store::related_entities( $root, $entity, $limit );
 
-		// An entity derived from a restricted page is reported exactly like a
-		// missing one so its existence is not disclosed.
-		if ( ! $related['entity'] || ! Intelligence_Wiki_Public_Read_Policy::can_read_graph_entity( $related['entity'] ) ) {
+		// An entity derived only from pages the principal may not read is
+		// reported exactly like a missing one so its existence is not disclosed.
+		$related['entity'] = Intelligence_Wiki_Public_Read_Policy::readable_graph_entity( $related['entity'] );
+		if ( ! $related['entity'] ) {
 			return array(
 				'success' => false,
 				'message' => 'Entity not found in root.',
