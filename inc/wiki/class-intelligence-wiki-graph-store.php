@@ -618,37 +618,6 @@ class Intelligence_Wiki_Graph_Store {
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 		// phpcs:disable WordPress.DB.PreparedSQL -- Table name from $wpdb->prefix, not user input.
-		$relation_rows = $limit > 0
-			? $wpdb->get_results(
-				$wpdb->prepare(
-					'SELECT * FROM ' . self::relations_table() . ' WHERE root_slug = %s ORDER BY confidence DESC, updated_at DESC LIMIT %d',
-					$root,
-					$limit * 6
-				),
-				ARRAY_A
-			)
-			: $wpdb->get_results(
-				$wpdb->prepare(
-					'SELECT * FROM ' . self::relations_table() . ' WHERE root_slug = %s ORDER BY confidence DESC, updated_at DESC',
-					$root
-				),
-				ARRAY_A
-			);
-		// phpcs:enable WordPress.DB.PreparedSQL
-
-		// Relations, nodes, and edge labels derived from pages citing restricted
-		// sources are dropped before projection so degrees, labels, and evidence
-		// snippets cannot disclose them.
-		$readable_relations = Intelligence_Wiki_Public_Read_Policy::filter_readable_items(
-			array_map( array( 'Intelligence_Wiki_Graph_Row_Formatter', 'relation' ), (array) $relation_rows ),
-			'page_id'
-		);
-		$relations          = $readable_relations['items'];
-		$omitted            = $readable_relations['omitted'];
-		$degrees            = Intelligence_Wiki_Graph_Projector::relation_degrees( $relations );
-
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
-		// phpcs:disable WordPress.DB.PreparedSQL -- Table name from $wpdb->prefix, not user input.
 		$entity_rows = $limit > 0
 			? $wpdb->get_results(
 				$wpdb->prepare(
@@ -667,9 +636,40 @@ class Intelligence_Wiki_Graph_Store {
 			);
 		// phpcs:enable WordPress.DB.PreparedSQL
 
-		$readable_entities = Intelligence_Wiki_Public_Read_Policy::filter_graph_entities(
-			array_map( array( 'Intelligence_Wiki_Graph_Row_Formatter', 'entity' ), (array) $entity_rows )
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+		// phpcs:disable WordPress.DB.PreparedSQL -- Table name from $wpdb->prefix, not user input.
+		$relation_rows = $limit > 0
+			? $wpdb->get_results(
+				$wpdb->prepare(
+					'SELECT * FROM ' . self::relations_table() . ' WHERE root_slug = %s ORDER BY confidence DESC, updated_at DESC LIMIT %d',
+					$root,
+					$limit * 6
+				),
+				ARRAY_A
+			)
+			: $wpdb->get_results(
+				$wpdb->prepare(
+					'SELECT * FROM ' . self::relations_table() . ' WHERE root_slug = %s ORDER BY confidence DESC, updated_at DESC',
+					$root
+				),
+				ARRAY_A
+			);
+		// phpcs:enable WordPress.DB.PreparedSQL
+
+		// Relations, nodes, and edge labels derived from pages the principal may
+		// not read (unpublished, or citing restricted sources) are dropped before
+		// projection so degrees, labels, and evidence snippets cannot disclose them.
+		$entities           = array_map( array( 'Intelligence_Wiki_Graph_Row_Formatter', 'entity' ), (array) $entity_rows );
+		$readable_relations = Intelligence_Wiki_Public_Read_Policy::filter_graph_relations(
+			$root,
+			array_map( array( 'Intelligence_Wiki_Graph_Row_Formatter', 'relation' ), (array) $relation_rows ),
+			$entities
 		);
+		$relations          = $readable_relations['items'];
+		$omitted            = $readable_relations['omitted'];
+		$degrees            = Intelligence_Wiki_Graph_Projector::relation_degrees( $relations );
+
+		$readable_entities = Intelligence_Wiki_Public_Read_Policy::filter_graph_entities( $entities );
 		$omitted          += $readable_entities['omitted'];
 
 		$nodes    = array();

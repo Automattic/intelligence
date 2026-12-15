@@ -97,6 +97,8 @@ function intelligence_bootstrap(): void {
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-graph-reader.php';
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-graph-temporal-analytics.php';
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-graph-store.php';
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-graph-page-lifecycle.php';
+	Intelligence_Wiki_Graph_Page_Lifecycle::register();
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-graph-canonicalizer.php';
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-graph-schema.php';
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-graph-write-policy.php';

@@ -73,6 +73,33 @@ class Intelligence_Wiki_Graph_Reader {
 	}
 
 	/**
+	 * Return the distinct source page IDs of relations touching an entity.
+	 *
+	 * @param string $root Root slug.
+	 * @param string $canonical_id Entity canonical ID.
+	 * @return array<int,int>
+	 */
+	public static function relation_page_ids_for_entity( string $root, string $canonical_id ): array {
+		Intelligence_Wiki_Graph_Tables::ensure_schema();
+
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+		// phpcs:disable WordPress.DB.PreparedSQL -- Table name from $wpdb->prefix, not user input.
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				'SELECT page_id FROM ' . Intelligence_Wiki_Graph_Tables::relations_table() . ' WHERE root_slug = %s AND (subject_id = %s OR object_id = %s)',
+				$root,
+				$canonical_id,
+				$canonical_id
+			),
+			ARRAY_A
+		);
+		// phpcs:enable WordPress.DB.PreparedSQL
+
+		return array_values( array_unique( array_map( static fn( $row ): int => (int) ( $row['page_id'] ?? 0 ), (array) $rows ) ) );
+	}
+
+	/**
 	 * Whether a relation key is already stored for a root.
 	 */
 	public static function relation_exists( string $root, string $key ): bool {

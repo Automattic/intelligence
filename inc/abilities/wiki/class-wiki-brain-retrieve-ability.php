@@ -164,11 +164,12 @@ class Intelligence_Wiki_Brain_Retrieve_Ability extends Intelligence_Wiki_Ability
 				$entity = (string) $entities[0]['canonical_id'];
 			}
 
-			$related = '' !== $entity ? Intelligence_Wiki_Graph_Store::related_entities( $root, $entity, $limit ) : array(
+			$related         = '' !== $entity ? Intelligence_Wiki_Graph_Store::related_entities( $root, $entity, $limit ) : array(
 				'entity'    => null,
 				'relations' => array(),
 			);
-			if ( ! Intelligence_Wiki_Public_Read_Policy::can_read_graph_entity( $related['entity'] ) ) {
+			$readable_entity = Intelligence_Wiki_Public_Read_Policy::readable_graph_entity( $related['entity'] );
+			if ( null !== $related['entity'] && null === $readable_entity ) {
 				++$omitted;
 				$related = array(
 					'entity'    => null,
@@ -179,7 +180,7 @@ class Intelligence_Wiki_Brain_Retrieve_Ability extends Intelligence_Wiki_Ability
 			$omitted  += $relations['omitted'];
 			$graph     = array(
 				'entities'  => $entities,
-				'entity'    => $related['entity'],
+				'entity'    => $readable_entity,
 				'relations' => $relations['items'],
 			);
 			if ( $omitted > 0 ) {
