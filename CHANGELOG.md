@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.2] - 2026-12-15
+
+### Fixed
+- apply source and status read policy to public wiki results
+
 ## [1.1.1] - 2026-12-15
 
 ### Fixed
