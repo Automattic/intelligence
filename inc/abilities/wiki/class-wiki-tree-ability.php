@@ -200,11 +200,14 @@ class Intelligence_Wiki_Tree_Ability extends Intelligence_Wiki_Ability_Base {
 			}
 		}
 
+		$rows                  = Intelligence_Wiki_Public_Read_Policy::filter_wiki_results(
+			array_map( static fn( object $row ): array => self::normalize_tree_row( $row ), $rows ),
+			'id',
+			'status'
+		)['items'];
 		$rows_by_id            = array();
 		$children_by_parent_id = array();
-		foreach ( $rows as $row ) {
-			$normalized = self::normalize_tree_row( $row );
-
+		foreach ( $rows as $normalized ) {
 			$rows_by_id[ $normalized['id'] ] = $normalized;
 			$parent_id                       = $normalized['parent_id'] > 0 ? $normalized['parent_id'] : 0;
 			if ( ! isset( $children_by_parent_id[ $parent_id ] ) ) {
@@ -224,7 +227,7 @@ class Intelligence_Wiki_Tree_Ability extends Intelligence_Wiki_Ability_Base {
 	 * Normalize a projected database row into the tree index shape.
 	 *
 	 * @param object $row Projected database row.
-	 * @return array{id:int,parent_id:int,slug:string,title:string}
+	 * @return array{id:int,parent_id:int,slug:string,title:string,status:string|null}
 	 */
 	private static function normalize_tree_row( object $row ): array {
 		$values = get_object_vars( $row );
@@ -234,6 +237,7 @@ class Intelligence_Wiki_Tree_Ability extends Intelligence_Wiki_Ability_Base {
 			'parent_id' => (int) ( $values['post_parent'] ?? 0 ),
 			'slug'      => (string) ( $values['post_name'] ?? '' ),
 			'title'     => (string) ( $values['post_title'] ?? '' ),
+			'status'    => isset( $values['post_status'] ) ? (string) $values['post_status'] : null,
 		);
 	}
 
@@ -283,7 +287,7 @@ class Intelligence_Wiki_Tree_Ability extends Intelligence_Wiki_Ability_Base {
 			$params[] = Intelligence_Wiki_Helpers::META_CALENDAR_PARENT;
 		}
 
-		$sql = "SELECT p.ID, p.post_parent, p.post_name, p.post_title
+		$sql = "SELECT p.ID, p.post_parent, p.post_name, p.post_title, p.post_status
 			FROM {$wpdb->posts} p
 			WHERE " . implode( ' AND ', $where ) . '
 			ORDER BY p.menu_order ASC, p.post_title ASC ' . $limit_sql;

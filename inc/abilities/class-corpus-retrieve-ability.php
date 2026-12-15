@@ -159,17 +159,89 @@ class Intelligence_Corpus_Retrieve_Ability extends Intelligence_Wiki_Ability_Bas
 			return null;
 		}
 
+		$omitted               = 0;
 		$result['success']     = array_key_exists( 'success', $result ) ? (bool) $result['success'] : true;
 		$result['query']       = (string) ( $result['query'] ?? $query );
-		$result['results']     = array_values( (array) ( $result['results'] ?? array() ) );
-		$result['count']       = (int) ( $result['count'] ?? count( $result['results'] ) );
+		$result['results']     = self::filter_extension_results( array_values( (array) ( $result['results'] ?? array() ) ), $omitted );
+		$result['count']       = $omitted > 0 ? count( $result['results'] ) : (int) ( $result['count'] ?? count( $result['results'] ) );
 		$result['diagnostics'] = array_merge(
 			$diagnostics,
 			array( 'retrieval_strategy' => 'extension' ),
 			(array) ( $result['diagnostics'] ?? array() )
 		);
+		if ( $omitted > 0 ) {
+			$result['diagnostics']['exclusions']                    = (array) ( $result['diagnostics']['exclusions'] ?? array() );
+			$result['diagnostics']['exclusions']['read_restricted'] = $omitted;
+		}
 
 		return $result;
+	}
+
+	/**
+	 * Apply the shared wiki result policy to extension-provided results.
+	 *
+	 * Results that reference a wiki post the current principal may not read,
+	 * or carry restricted source records, are dropped.
+	 *
+	 * @param array $results Extension results.
+	 * @param int   $omitted Incremented for each dropped result.
+	 */
+	private static function filter_extension_results( array $results, int &$omitted ): array {
+		$out = array();
+		foreach ( $results as $item ) {
+			if ( is_array( $item ) && ! self::extension_result_is_readable( $item ) ) {
+				++$omitted;
+				continue;
+			}
+			$out[] = $item;
+		}
+
+		return $out;
+	}
+
+	private static function extension_result_is_readable( array $item ): bool {
+		$documents = array( $item );
+		$sources   = isset( $item['metadata']['sources'] ) && is_array( $item['metadata']['sources'] ) ? $item['metadata']['sources'] : array();
+		foreach ( (array) ( $item['citations'] ?? array() ) as $citation ) {
+			if ( ! is_array( $citation ) ) {
+				continue;
+			}
+			if ( isset( $citation['document'] ) && is_array( $citation['document'] ) ) {
+				$documents[] = array( 'document' => $citation['document'] );
+			}
+			if ( isset( $citation['source'] ) && is_array( $citation['source'] ) ) {
+				$sources[] = $citation['source'];
+			}
+		}
+
+		foreach ( $documents as $document ) {
+			$post_id = self::extension_wiki_post_id( $document );
+			if ( null !== $post_id && ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_result( $post_id ) ) {
+				return false;
+			}
+		}
+
+		return empty( $sources ) || Intelligence_Wiki_Public_Read_Policy::can_read_sources( $sources );
+	}
+
+	/**
+	 * Resolve the wiki post ID an extension result or citation points at.
+	 *
+	 * @param array $item Result (or `document` wrapper) in the envelope shape.
+	 * @return int|null Wiki post ID, or null when the item is not a wiki document.
+	 */
+	private static function extension_wiki_post_id( array $item ): ?int {
+		$document = isset( $item['document'] ) && is_array( $item['document'] ) ? $item['document'] : array();
+		$id       = (string) ( $item['id'] ?? '' );
+		if ( preg_match( '/^wiki:(\d+)$/', $id, $matches ) ) {
+			return (int) $matches[1];
+		}
+
+		if ( 'wiki' === ( $item['corpus'] ?? '' ) || 'wiki' === ( $document['type'] ?? '' ) ) {
+			return (int) ( $document['id'] ?? 0 );
+		}
+
+		return null;
 	}
 
 	private static function lexical_wiki_retrieve( string $query, int $limit, array $input, array $corpora, string $wiki_root, array &$diagnostics ): array {
@@ -212,11 +284,13 @@ class Intelligence_Corpus_Retrieve_Ability extends Intelligence_Wiki_Ability_Bas
 			'orderby'        => 'relevance',
 		) );
 
+		$readable = Intelligence_Wiki_Public_Read_Policy::filter_wiki_results( $posts );
+
 		$results             = array();
 		$seen                = array();
 		$excluded_by_scope   = 0;
 		$excluded_duplicates = 0;
-		foreach ( $posts as $post ) {
+		foreach ( $readable['items'] as $post ) {
 			$article = Intelligence_Wiki_Helpers::format_article( $post );
 			if ( ! self::article_matches_wiki_root( $article, $wiki_root ) ) {
 				++$excluded_by_scope;
@@ -248,6 +322,7 @@ class Intelligence_Corpus_Retrieve_Ability extends Intelligence_Wiki_Ability_Bas
 		$diagnostics['exclusions']              = array(
 			'excluded_by_scope' => $excluded_by_scope,
 			'duplicates'        => $excluded_duplicates,
+			'read_restricted'   => $readable['omitted'],
 		);
 		$diagnostics['result_quality']          = empty( $results ) ? 'empty' : 'lexical';
 		$diagnostics['coverage_gap']            = empty( $results );

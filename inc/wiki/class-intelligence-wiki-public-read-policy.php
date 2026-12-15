@@ -376,4 +376,73 @@ class Intelligence_Wiki_Public_Read_Policy {
 
 		return Intelligence_Capabilities::can_read();
 	}
+
+	/**
+	 * Whether the current principal may receive one wiki post in a read result.
+	 *
+	 * Shared result policy for the read-only wiki abilities: principals that
+	 * cannot read non-public statuses only receive published posts, and every
+	 * principal is held to the per-item source-provenance decision. Pass the
+	 * status when it is already known to avoid reloading the post.
+	 *
+	 * @param int         $post_id Wiki post ID.
+	 * @param string|null $status  Known post status, or null to load it.
+	 * @return bool
+	 */
+	public static function can_read_wiki_result( int $post_id, ?string $status = null ): bool {
+		if ( ! self::can_read_non_public_statuses() ) {
+			if ( null === $status ) {
+				$post   = $post_id > 0 && function_exists( 'get_post' ) ? get_post( $post_id ) : null;
+				$status = $post instanceof WP_Post ? (string) $post->post_status : '';
+			}
+			if ( 'publish' !== $status ) {
+				return false;
+			}
+		}
+
+		return self::can_read_wiki_post_sources( $post_id );
+	}
+
+	/**
+	 * Apply the shared wiki result policy to a list of posts or rows.
+	 *
+	 * Items that fail are dropped entirely so neither the page nor its
+	 * provenance (source IDs, URLs, titles, quotes) reaches the response.
+	 *
+	 * @param array  $items      WP_Post objects or row arrays.
+	 * @param string $id_key     Row key holding the wiki post ID.
+	 * @param string $status_key Row key holding the post status, when present.
+	 * @return array{items:array<int,mixed>,omitted:int}
+	 */
+	public static function filter_wiki_results( array $items, string $id_key = 'id', string $status_key = '' ): array {
+		$rows = array();
+		foreach ( $items as $item ) {
+			if ( $item instanceof WP_Post ) {
+				$rows[] = array( $item, (int) $item->ID, (string) $item->post_status );
+			} elseif ( is_array( $item ) ) {
+				$status = '' !== $status_key && isset( $item[ $status_key ] ) ? (string) $item[ $status_key ] : null;
+				$rows[] = array( $item, (int) ( $item[ $id_key ] ?? 0 ), $status );
+			}
+		}
+
+		$ids = array_values( array_filter( array_unique( array_column( $rows, 1 ) ) ) );
+		if ( ! empty( $ids ) && function_exists( 'update_meta_cache' ) ) {
+			update_meta_cache( 'post', $ids );
+		}
+
+		$out     = array();
+		$omitted = 0;
+		foreach ( $rows as $row ) {
+			if ( ! self::can_read_wiki_result( $row[1], $row[2] ) ) {
+				++$omitted;
+				continue;
+			}
+			$out[] = $row[0];
+		}
+
+		return array(
+			'items'   => $out,
+			'omitted' => $omitted,
+		);
+	}
 }

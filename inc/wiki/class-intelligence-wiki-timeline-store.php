@@ -241,8 +241,13 @@ class Intelligence_Wiki_Timeline_Store {
 		// phpcs:enable WordPress.DB.PreparedSQL
 
 		$buckets = array();
+		$omitted = 0;
 		foreach ( (array) $rows as $row ) {
 			$event = self::format_event( $row );
+			if ( ! self::can_read_event( $event ) ) {
+				++$omitted;
+				continue;
+			}
 			$label = class_exists( 'Intelligence_Wiki_Helpers' ) ? Intelligence_Wiki_Helpers::chronology_bucket_label( $event['occurred_at'], $group ) : substr( $event['occurred_at'], 0, 7 );
 			if ( ! isset( $buckets[ $label ] ) ) {
 				$buckets[ $label ] = array(
@@ -256,7 +261,7 @@ class Intelligence_Wiki_Timeline_Store {
 			$buckets[ $label ]['events'][] = $event;
 		}
 
-		return array(
+		$result = array(
 			'success' => true,
 			'range'   => array(
 				'since' => $since,
@@ -273,6 +278,34 @@ class Intelligence_Wiki_Timeline_Store {
 			'buckets' => array_values( $buckets ),
 			'total'   => array_sum( array_column( $buckets, 'count' ) ),
 		);
+		if ( $omitted > 0 && class_exists( 'Intelligence_Wiki_Public_Read_Policy' ) ) {
+			$result['omitted']     = $omitted;
+			$result['diagnostics'] = Intelligence_Wiki_Public_Read_Policy::omission_diagnostics( $omitted );
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Whether the current principal may read every wiki page an event cites.
+	 *
+	 * Events derived from pages that fail the shared wiki result policy
+	 * (published status and source provenance) are withheld.
+	 *
+	 * @param array $event Formatted event.
+	 */
+	private static function can_read_event( array $event ): bool {
+		if ( ! class_exists( 'Intelligence_Wiki_Public_Read_Policy' ) ) {
+			return true;
+		}
+
+		foreach ( (array) ( $event['payload']['source_page_ids'] ?? array() ) as $page_id ) {
+			if ( ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_result( (int) $page_id ) ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/**

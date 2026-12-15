@@ -16,7 +16,12 @@
  *
  * Authorized team members get the normal wiki template, with `noindex` robots
  * and no-cache headers so a shared page cache never stores private content.
- * Public visibility is untouched.
+ *
+ * In either visibility mode, individual pages citing source material the
+ * current principal may not read (see
+ * Intelligence_Wiki_Public_Read_Policy::can_read_wiki_post_sources()) are
+ * dropped from front-end queries (singular views resolve to a 404), refused on
+ * `/wp/v2/wiki/<id>`, and not oEmbed-able.
  *
  * @package Intelligence
  * @since 1.0.0
@@ -42,6 +47,7 @@ class Intelligence_Wiki_Private_Access {
 	 */
 	public static function register(): void {
 		add_action( 'pre_get_posts', array( __CLASS__, 'filter_main_query' ), 1 );
+		add_filter( 'the_posts', array( __CLASS__, 'filter_restricted_posts' ), 10, 2 );
 		add_action( 'wp', array( __CLASS__, 'handle_request' ), 1 );
 		add_filter( 'rest_pre_dispatch', array( __CLASS__, 'filter_rest_dispatch' ), 10, 3 );
 		add_filter( 'is_post_embeddable', array( __CLASS__, 'filter_embeddable' ), 10, 2 );
@@ -54,6 +60,80 @@ class Intelligence_Wiki_Private_Access {
 	public static function should_block(): bool {
 		return Intelligence_Wiki_Public_Read_Policy::is_private_wiki()
 			&& ! Intelligence_Wiki_Public_Read_Policy::can_view_wiki();
+	}
+
+	/**
+	 * Whether the current principal may view one wiki post on human surfaces.
+	 *
+	 * Non-wiki posts are untouched. Wiki posts citing source material the
+	 * principal may not read are hidden regardless of corpus visibility.
+	 *
+	 * @param mixed $post Post object.
+	 */
+	public static function can_view_post( $post ): bool {
+		if ( ! $post instanceof WP_Post || Intelligence_Wiki_Post_Type::POST_TYPE !== $post->post_type ) {
+			return true;
+		}
+
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			return true;
+		}
+
+		return Intelligence_Wiki_Public_Read_Policy::can_read_wiki_post_sources( (int) $post->ID );
+	}
+
+	/**
+	 * Drop wiki posts the current principal may not view from front-end and
+	 * REST queries. A singular main query left empty resolves to a 404.
+	 *
+	 * @param mixed    $posts Queried posts.
+	 * @param WP_Query $query Query.
+	 * @return mixed
+	 */
+	public static function filter_restricted_posts( $posts, $query = null ) {
+		if ( ! is_array( $posts ) || empty( $posts ) || is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
+			return $posts;
+		}
+
+		$wiki_ids = array();
+		foreach ( $posts as $post ) {
+			if ( $post instanceof WP_Post && Intelligence_Wiki_Post_Type::POST_TYPE === $post->post_type ) {
+				$wiki_ids[] = (int) $post->ID;
+			}
+		}
+		if ( empty( $wiki_ids ) ) {
+			return $posts;
+		}
+		if ( function_exists( 'update_meta_cache' ) ) {
+			update_meta_cache( 'post', $wiki_ids );
+		}
+
+		$kept    = array();
+		$dropped = 0;
+		foreach ( $posts as $post ) {
+			if ( ! self::can_view_post( $post ) ) {
+				++$dropped;
+				continue;
+			}
+			$kept[] = $post;
+		}
+
+		if ( 0 === $dropped ) {
+			return $posts;
+		}
+
+		if ( $query instanceof WP_Query ) {
+			$query->found_posts = max( 0, (int) $query->found_posts - $dropped );
+			$per_page           = (int) $query->get( 'posts_per_page' );
+			if ( $per_page > 0 ) {
+				$query->max_num_pages = (int) ceil( $query->found_posts / $per_page );
+			}
+			if ( empty( $kept ) && $query->is_main_query() && $query->is_singular() ) {
+				$query->set( self::BLOCKED_QUERY_VAR, true );
+			}
+		}
+
+		return $kept;
 	}
 
 	/**
@@ -131,7 +211,7 @@ class Intelligence_Wiki_Private_Access {
 	 * @return mixed
 	 */
 	public static function filter_rest_dispatch( $result, $server, $request ) {
-		if ( null !== $result || ! self::should_block() ) {
+		if ( null !== $result ) {
 			return $result;
 		}
 
@@ -149,11 +229,23 @@ class Intelligence_Wiki_Private_Access {
 			return $result;
 		}
 
-		return new WP_Error(
-			'rest_forbidden',
-			__( 'Sorry, you are not allowed to view the wiki.', 'intelligence' ),
-			array( 'status' => rest_authorization_required_code() )
-		);
+		if ( self::should_block() ) {
+			return new WP_Error(
+				'rest_forbidden',
+				__( 'Sorry, you are not allowed to view the wiki.', 'intelligence' ),
+				array( 'status' => rest_authorization_required_code() )
+			);
+		}
+
+		if ( preg_match( '#^' . preg_quote( $prefix, '#' ) . '/(\d+)(?:/|$)#', $route, $matches ) && ! self::can_view_post( get_post( (int) $matches[1] ) ) ) {
+			return new WP_Error(
+				'rest_forbidden',
+				__( 'Sorry, you are not allowed to view this wiki page.', 'intelligence' ),
+				array( 'status' => rest_authorization_required_code() )
+			);
+		}
+
+		return $result;
 	}
 
 	/**
@@ -163,7 +255,7 @@ class Intelligence_Wiki_Private_Access {
 	 * @param mixed $post       Post object passed by core.
 	 */
 	public static function filter_embeddable( $embeddable, $post ): bool {
-		if ( $post instanceof WP_Post && Intelligence_Wiki_Post_Type::POST_TYPE === $post->post_type && self::should_block() ) {
+		if ( $post instanceof WP_Post && Intelligence_Wiki_Post_Type::POST_TYPE === $post->post_type && ( self::should_block() || ! self::can_view_post( $post ) ) ) {
 			return false;
 		}
 
