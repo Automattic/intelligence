@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.1] - 2026-12-15
+
+### Fixed
+- limit public knowledge-graph reads to published pages
+
 ## [1.1.0] - 2026-12-13
 
 ### Added
