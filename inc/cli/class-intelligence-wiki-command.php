@@ -15,6 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-intelligence-cli-output.php';
 require_once __DIR__ . '/class-intelligence-wiki-cli-input-resolver.php';
 require_once __DIR__ . '/class-intelligence-wiki-cli-extended-commands.php';
 require_once dirname( __DIR__ ) . '/wiki/class-intelligence-wiki-roots.php';
@@ -1425,6 +1426,74 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 		}
 
 		return $message . sprintf( ' The write outcome is unknown; run `wp intelligence wiki read %s --format=json` and verify the intended change before retrying.', escapeshellarg( $slug ) );
+	}
+
+	/**
+	 * Apply the wiki content allowlist to stored wiki pages and revisions.
+	 *
+	 * Runs the same sanitiser as the wiki write filter over existing
+	 * post_content, in batches. Unchanged rows are skipped and changed rows
+	 * keep their modified date. A completed run marks the background backfill
+	 * as done.
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--dry-run]
+	 * : Report which rows would change without writing.
+	 *
+	 * [--batch-size=<n>]
+	 * : Rows per batch (1-1000).
+	 * ---
+	 * default: 100
+	 * ---
+	 *
+	 * [--format=<format>]
+	 * : Output format.
+	 * ---
+	 * default: text
+	 * options:
+	 *   - text
+	 *   - json
+	 * ---
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp intelligence wiki sanitize-content --dry-run
+	 *     wp intelligence wiki sanitize-content --batch-size=500
+	 *
+	 * @subcommand sanitize-content
+	 * @param array $args       Positional arguments.
+	 * @param array $assoc_args Named arguments.
+	 */
+	public function sanitize_content( $args, $assoc_args ) {
+		unset( $args );
+
+		if ( ! class_exists( 'Intelligence_Wiki_Content_Backfill' ) ) {
+			WP_CLI::error( 'Wiki content backfill is unavailable.' );
+			return;
+		}
+
+		$dry_run    = ! empty( $assoc_args['dry-run'] );
+		$batch_size = max( 1, min( Intelligence_Wiki_Content_Backfill::MAX_BATCH_SIZE, (int) ( $assoc_args['batch-size'] ?? Intelligence_Wiki_Content_Backfill::DEFAULT_BATCH_SIZE ) ) );
+		$format     = $assoc_args['format'] ?? 'text';
+		$progress   = static function ( array $report ): void {
+			Intelligence_CLI_Output::progress( sprintf( 'Batch through ID %d: scanned %d, changed %d.', $report['last_id'], $report['scanned'], $report['changed'] ) );
+		};
+
+		$totals            = Intelligence_Wiki_Content_Backfill::run_all( $batch_size, $dry_run, $progress );
+		$totals['dry_run'] = $dry_run;
+
+		if ( 'json' === $format ) {
+			WP_CLI::log( (string) Intelligence_CLI_Output::encode_json( $totals ) );
+			return;
+		}
+
+		if ( $dry_run ) {
+			WP_CLI::success( sprintf( 'Dry run: %d of %d row(s) would change.', $totals['changed'], $totals['scanned'] ) );
+			return;
+		}
+
+		WP_CLI::success( sprintf( 'Sanitised %d of %d row(s) (%d changed).', $totals['updated'], $totals['scanned'], $totals['changed'] ) );
 	}
 
 	/**

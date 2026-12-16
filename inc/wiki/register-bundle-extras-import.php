@@ -182,7 +182,11 @@ function intelligence_format_wiki_export_markdown( WP_Post $post, string $path )
 	}
 	$lines[] = '---';
 	$lines[] = '';
-	$lines[] = rtrim( (string) $post->post_content );
+	$content = (string) $post->post_content;
+	if ( class_exists( 'Intelligence_Wiki_Format' ) ) {
+		$content = Intelligence_Wiki_Format::sanitize_markdown( $content );
+	}
+	$lines[] = rtrim( $content );
 	$lines[] = '';
 
 	return implode( "\n", $lines );
