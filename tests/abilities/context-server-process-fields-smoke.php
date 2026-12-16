@@ -101,10 +101,15 @@ class Intelligence_Config {
 		$GLOBALS['cs_provisioned'][] = $partial;
 		return true;
 	}
+	public static function agent_slug_error( string $agent_slug ) {
+		unset( $agent_slug );
+		return null;
+	}
 }
 
 define( 'DATAMACHINE_VERSION', 'test' );
 require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-runtime-capabilities.php';
+require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-config-redaction.php';
 require_once dirname( __DIR__, 2 ) . '/inc/abilities/class-update-config-ability.php';
 require_once dirname( __DIR__, 2 ) . '/inc/abilities/class-agent-provision-ability.php';
 require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-command-server-policy.php';
