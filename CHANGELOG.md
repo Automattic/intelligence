@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.4] - 2026-12-16
+
+### Fixed
+- dedicated wiki taxonomies, extension-less bin entry points, stdin bridge credentials, content backfill and hydration host allowlist
+
 ## [1.1.3] - 2026-12-16
 
 ### Fixed
