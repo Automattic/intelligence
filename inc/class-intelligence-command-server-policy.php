@@ -30,6 +30,11 @@ class Intelligence_Command_Server_Policy {
 	public const PRIVILEGED_RUNTIME_FIELDS = array( 'command', 'args', 'env', 'proxy', 'proxy_url', 'auth_provider' );
 
 	/**
+	 * Server fields that decide where a server's requests (and credentials) go.
+	 */
+	public const DESTINATION_FIELDS = array( 'transport', 'url', 'host', 'command', 'args', 'proxy', 'proxy_url' );
+
+	/**
 	 * Proxy map keys config may set. Only the `*_PROXY` names reach a child
 	 * environment; `http`/`https` are URL aliases for the HTTP transport.
 	 */
@@ -292,6 +297,41 @@ class Intelligence_Command_Server_Policy {
 	}
 
 	/**
+	 * Whether a server's destination differs from its stored version.
+	 *
+	 * Empty values match absent ones; an empty transport matches `stdio`.
+	 *
+	 * @param mixed $before Stored server.
+	 * @param mixed $after  Candidate server.
+	 */
+	public static function destination_changed( $before, $after ): bool {
+		$before = is_array( $before ) ? $before : array();
+		$after  = is_array( $after ) ? $after : array();
+		foreach ( self::DESTINATION_FIELDS as $field ) {
+			if ( self::destination_signature( $before, $field ) !== self::destination_signature( $after, $field ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Comparison value for a destination field.
+	 *
+	 * @param array  $server Server config.
+	 * @param string $field  Field name.
+	 */
+	private static function destination_signature( array $server, string $field ): string {
+		if ( 'transport' === $field ) {
+			$transport = is_scalar( $server['transport'] ?? null ) ? strtolower( trim( (string) $server['transport'] ) ) : '';
+			return '' === $transport ? 'stdio' : $transport;
+		}
+
+		return self::field_signature( $server, $field );
+	}
+
+	/**
 	 * Validate a context_servers write against the stored servers.
 	 *
 	 * @param mixed $existing Stored context_servers map.
@@ -316,6 +356,21 @@ class Intelligence_Command_Server_Policy {
 				unset( $value );
 				if ( self::is_denied_env_key( $key ) ) {
 					return sprintf( 'Context server env key "%s" is not allowed.', is_string( $key ) ? $key : (string) $key );
+				}
+			}
+		}
+
+		if ( ! self::can_manage_process_fields() ) {
+			foreach ( $incoming as $key => $server ) {
+				if ( ! is_array( $server ) || '' === self::field_signature( $server, 'auth_provider' ) ) {
+					continue;
+				}
+				$before = is_array( $existing[ $key ] ?? null ) ? $existing[ $key ] : null;
+				if ( null === $before
+					|| self::field_signature( $before, 'auth_provider' ) !== self::field_signature( $server, 'auth_provider' )
+					|| self::destination_changed( $before, $server )
+				) {
+					return 'Adding a context server auth_provider, or changing the destination of a server that uses one, requires network administrator access on multisite (manage_network_options).';
 				}
 			}
 		}

@@ -143,7 +143,7 @@ class Intelligence_Config {
 			return $updates;
 		}
 
-		$updates['context_servers'] = Intelligence_Config_Redaction::restore( $updates['context_servers'], $stored['context_servers'] ?? array() );
+		$updates['context_servers'] = Intelligence_Config_Redaction::restore_servers( $updates['context_servers'], $stored['context_servers'] ?? array() );
 		return $updates;
 	}
 

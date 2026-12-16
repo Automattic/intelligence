@@ -283,7 +283,10 @@ class Intelligence_UpdateConfigAbility {
 		foreach ( self::allowed_object_keys() as $key ) {
 			if ( array_key_exists( $key, $input ) && is_array( $input[ $key ] ) ) {
 				// Redacted placeholders from a config response keep the stored value.
-				$input[ $key ]  = Intelligence_Config_Redaction::restore( $input[ $key ], $config[ $key ] ?? array() );
+				// Context-server credentials are kept only while the server destination is unchanged.
+				$input[ $key ]  = 'context_servers' === $key
+					? Intelligence_Config_Redaction::restore_servers( $input[ $key ], $config[ $key ] ?? array() )
+					: Intelligence_Config_Redaction::restore( $input[ $key ], $config[ $key ] ?? array() );
 				$config[ $key ] = self::sanitize_object_recursive( $input[ $key ] );
 				if ( 'context_servers' === $key ) {
 					$config[ $key ] = Intelligence_Config_Values::context_servers( $config[ $key ] );
