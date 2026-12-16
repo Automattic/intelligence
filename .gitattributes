@@ -1,0 +1,6 @@
+# Development-only paths stay out of `git archive` (scripts/build-plugin-zip.sh).
+/.gitattributes export-ignore
+/.github export-ignore
+/phpstan.neon.dist export-ignore
+/scripts export-ignore
+/tests export-ignore

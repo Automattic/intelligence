@@ -3,10 +3,12 @@
 /**
  * Standalone Intelligence retrieval availability diagnostic.
  *
- * This entrypoint intentionally does not load WordPress.
+ * This entrypoint intentionally does not load WordPress. It has no `.php`
+ * extension, so web servers do not hand it to PHP; run it with `php`. The
+ * SAPI check below is a second layer.
  *
  * Usage:
- *   php bin/retrieval-availability.php --wordpress-path=/path/to/wordpress [--format=json|text] [--wp-command='studio wp']
+ *   php bin/retrieval-availability --wordpress-path=/path/to/wordpress [--format=json|text] [--wp-command='studio wp']
  */
 
 // Refuse every non-CLI SAPI before reading any request-derived argv.
@@ -21,7 +23,7 @@ require_once dirname( __DIR__ ) . '/inc/standalone/class-intelligence-retrieval-
 $options = getopt( '', array( 'wordpress-path:', 'format::', 'wp-command::', 'help' ) );
 
 if ( isset( $options['help'] ) ) {
-	fwrite( STDOUT, "Usage: php bin/retrieval-availability.php --wordpress-path=<path> [--format=json|text] [--wp-command=<prefix>]\n" );
+	fwrite( STDOUT, "Usage: php bin/retrieval-availability --wordpress-path=<path> [--format=json|text] [--wp-command=<prefix>]\n" );
 	exit( 0 );
 }
 
@@ -30,7 +32,7 @@ $format         = is_string( $options['format'] ?? null ) && '' !== $options['fo
 $wp_command     = is_string( $options['wp-command'] ?? null ) ? trim( $options['wp-command'] ) : '';
 
 if ( '' === $wordpress_path || ! in_array( $format, array( 'json', 'text' ), true ) ) {
-	fwrite( STDERR, "Usage: php bin/retrieval-availability.php --wordpress-path=<path> [--format=json|text] [--wp-command=<prefix>]\n" );
+	fwrite( STDERR, "Usage: php bin/retrieval-availability --wordpress-path=<path> [--format=json|text] [--wp-command=<prefix>]\n" );
 	exit( 2 );
 }
 

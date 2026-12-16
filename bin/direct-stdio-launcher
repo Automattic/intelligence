@@ -3,7 +3,9 @@
  * Launch one direct stdio MCP server in an isolated POSIX process session.
  *
  * Only `Intelligence_Managed_Stdio_Transport` starts this script, as a CLI
- * child process. It never runs inside a web request.
+ * child process (`PHP_BINARY bin/direct-stdio-launcher ...`). It never runs
+ * inside a web request: it has no `.php` extension, so web servers do not
+ * hand it to PHP, and the SAPI check below is a second layer.
  *
  * @package Intelligence
  */

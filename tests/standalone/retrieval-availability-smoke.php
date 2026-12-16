@@ -71,7 +71,7 @@ intelligence_availability_assert( "studio wp --url='https://example.test/' intel
 
 $command = array(
 	PHP_BINARY,
-	dirname( __DIR__, 2 ) . '/bin/retrieval-availability.php',
+	dirname( __DIR__, 2 ) . '/bin/retrieval-availability',
 	'--wordpress-path=' . $root,
 	'--format=json',
 	'--wp-command=studio wp',

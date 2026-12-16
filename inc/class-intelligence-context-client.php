@@ -278,15 +278,15 @@ class Intelligence_Context_Client {
 		}
 
 		/**
-		 * Filters the environment variables handed to the bridge and the
-		 * direct stdio fallback. Values travel through the child process
-		 * environment and are never rendered into a command line.
+		 * Filters the environment variables handed to upstream MCP servers
+		 * through the bridge and the direct stdio fallback. The bridge
+		 * receives them on its stdin and sets them only in each upstream's
+		 * spawn environment; the direct fallback sets them only in its
+		 * child's environment. They never appear in a command line.
 		 *
-		 * Callers should add ONLY values that need to reach upstream
-		 * MCP servers via the bridge's `process.env` capture — e.g.
-		 * auth tokens, basic-auth credentials, custom headers. Proxy
-		 * configuration is already plumbed via explicit CLI flags
-		 * (`--https-proxy`, `--http-proxy`).
+		 * Callers should add ONLY values the upstream MCP servers need,
+		 * e.g. auth tokens, basic-auth credentials, custom headers. Proxy
+		 * configuration is already plumbed separately from `proxy`.
 		 *
 		 * @since 1.0.0
 		 *
@@ -298,11 +298,11 @@ class Intelligence_Context_Client {
 	}
 
 	/**
-	 * Build the validated env map handed to the bridge process.
+	 * Build the validated env map for upstream MCP servers.
 	 *
-	 * The values are passed through the child process environment, never
-	 * rendered into a command line, so they are not visible in process
-	 * listings.
+	 * The bridge receives these values on its stdin, not in its argv or
+	 * environment, and sets them only in each upstream server's spawn
+	 * environment. They are never rendered into a command line.
 	 *
 	 * @since 1.1.3
 	 *
