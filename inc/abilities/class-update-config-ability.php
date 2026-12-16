@@ -13,6 +13,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/../class-intelligence-config-values.php';
+
 class Intelligence_UpdateConfigAbility {
 
 	public const NAME      = 'intelligence/update-config';
@@ -40,6 +42,15 @@ class Intelligence_UpdateConfigAbility {
 	 */
 	public static function allowed_string_keys(): array {
 		return apply_filters( 'intelligence_config_string_keys', array() );
+	}
+
+	/**
+	 * Identity string keys rendered into USER.md.
+	 *
+	 * @return string[]
+	 */
+	private static function identity_label_keys(): array {
+		return array( 'team', 'role', 'organization' );
 	}
 
 	/**
@@ -242,7 +253,12 @@ class Intelligence_UpdateConfigAbility {
 
 		foreach ( self::allowed_string_keys() as $key ) {
 			if ( array_key_exists( $key, $input ) ) {
-				$config[ $key ] = sanitize_text_field( (string) $input[ $key ] );
+				$value = sanitize_text_field( (string) $input[ $key ] );
+				// Identity labels are rendered into USER.md: keep them short plain text.
+				if ( in_array( $key, self::identity_label_keys(), true ) ) {
+					$value = Intelligence_Config_Values::label( $value );
+				}
+				$config[ $key ] = $value;
 				$updated        = true;
 			}
 		}
@@ -262,11 +278,16 @@ class Intelligence_UpdateConfigAbility {
 				$sanitized = array();
 				foreach ( $raw as $item ) {
 					if ( is_array( $item ) && isset( $item['provider'], $item['type'], $item['target'] ) ) {
-						$sanitized[] = array(
-							'provider' => sanitize_text_field( $item['provider'] ),
-							'type'     => sanitize_text_field( $item['type'] ),
-							'target'   => sanitize_text_field( $item['target'] ),
+						$item = Intelligence_Config_Values::subscription(
+							array(
+								'provider' => sanitize_text_field( (string) $item['provider'] ),
+								'type'     => sanitize_text_field( (string) $item['type'] ),
+								'target'   => sanitize_text_field( (string) $item['target'] ),
+							)
 						);
+						if ( null !== $item ) {
+							$sanitized[] = $item;
+						}
 					}
 				}
 

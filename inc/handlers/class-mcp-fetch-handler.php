@@ -368,10 +368,13 @@ class MCPFetchHandler extends FetchHandler {
 			)
 		);
 
+		// Pipeline reads confine local wiki refs to published articles and
+		// never read agent memory or conversations on behalf of step config.
 		$envelope = \Intelligence_Read::run( array_filter( array(
-			'ref'        => $read_url,
-			'agent_slug' => $agent_slug,
-			'server_key' => $server_key,
+			'ref'               => $read_url,
+			'agent_slug'        => $agent_slug,
+			'server_key'        => $server_key,
+			'local_read_policy' => 'publish',
 		) ) );
 		if ( empty( $envelope['success'] ) ) {
 			$context->log(
@@ -1112,10 +1115,13 @@ class MCPFetchHandler extends FetchHandler {
 				continue;
 			}
 
+			// Item URLs come from the remote response: hydrate only through
+			// remote provider resolvers on valid external hosts, never locally.
 			$envelope = \Intelligence_Read::run( array_filter( array(
-				'ref'        => $url,
-				'agent_slug' => $agent_slug,
-				'server_key' => $server_key,
+				'ref'         => $url,
+				'agent_slug'  => $agent_slug,
+				'server_key'  => $server_key,
+				'remote_only' => true,
 			) ) );
 			if ( empty( $envelope['success'] ) ) {
 				continue;

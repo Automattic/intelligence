@@ -154,6 +154,7 @@ function intelligence_bootstrap(): void {
 	Intelligence_Wiki_Observation_Frontmatter::register();
 
 	// Source registry — must load before abilities and tools.
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-config-values.php';
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-sources.php';
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-provider-diagnostics.php';
 

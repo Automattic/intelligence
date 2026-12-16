@@ -53,10 +53,20 @@ namespace {
 	), 'load-provider' );
 	$assert( 'schema_mismatch' === $mismatch['diagnostics']['status'] && 'properties.provider' === $mismatch['diagnostics']['schema_shape'], 'schema mismatch reports a bounded shape hint' );
 
+	$enum = $parse->invoke( null, array(
+		'tools' => array(
+			array(
+				'name'        => 'load-provider',
+				'inputSchema' => array( 'properties' => array( 'provider' => array( 'enum' => array( 'docs', 'two words', "x\n## y", 'ok.provider_1', array( 'nested' ) ) ) ) ),
+			),
+		),
+	), 'load-provider' );
+	$assert( array( 'docs', 'ok.provider_1' ) === $enum['providers'], 'provider enum keeps only slug-shaped names' );
+
 	$transient = $wait->invoke( null, new \Automattic\PhpMcpClient\Client\McpClient(), array( 'load_provider_tool' => 'load-provider' ), 'example', 1.0 );
 	$assert( 'transient_failure' === $transient['diagnostics']['status'] && array() === $transient['providers'], 'transient discovery failure remains recoverable for configured fallback' );
 	$assert( strlen( $transient['diagnostics']['error'] ) <= 240, 'transient discovery diagnostics are bounded' );
 
-	echo 'Provider discovery diagnostics: ' . ( 4 - $failures ) . " passed, {$failures} failed\n";
+	echo 'Provider discovery diagnostics: ' . ( 5 - $failures ) . " passed, {$failures} failed\n";
 	exit( $failures ? 1 : 0 );
 }

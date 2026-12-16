@@ -45,6 +45,12 @@ final class Intelligence_Read {
 	 *     @type string   $agent_slug  Agent slug for remote auth.
 	 *     @type string   $server_key  Named context server. Empty = walk all configured.
 	 *     @type array    $extra       Passthrough for tool-level hints (depth, section, ...).
+	 *     @type bool     $remote_only Restrict dispatch to remote sources. Local refs,
+	 *                                 same-site URLs, conversation refs, and URLs whose
+	 *                                 host is not a valid external host are rejected.
+	 *     @type string   $local_read_policy Optional local read policy. `publish` confines
+	 *                                 local reads to published wiki articles and rejects
+	 *                                 agent memory and conversation refs.
 	 * }
 	 * @return array Single-item envelope or bulk envelope.
 	 */
@@ -62,18 +68,22 @@ final class Intelligence_Read {
 		$agent_slug = (string) ( $opts['agent_slug'] ?? '' );
 		$server_key = (string) ( $opts['server_key'] ?? '' );
 		$extra      = is_array( $opts['extra'] ?? null ) ? $opts['extra'] : array();
+		$read_opts  = array(
+			'source'     => $source,
+			'agent_slug' => $agent_slug,
+			'server_key' => $server_key,
+			'extra'      => $extra,
+		);
+		if ( ! empty( $opts['remote_only'] ) ) {
+			$read_opts['remote_only'] = true;
+		}
+		if ( ! empty( $opts['local_read_policy'] ) && is_string( $opts['local_read_policy'] ) ) {
+			$read_opts['local_read_policy'] = $opts['local_read_policy'];
+		}
 
 		$items = array();
 		foreach ( $refs as $ref ) {
-			$items[] = self::read_one(
-				$ref,
-				array(
-					'source'     => $source,
-					'agent_slug' => $agent_slug,
-					'server_key' => $server_key,
-					'extra'      => $extra,
-				)
-			);
+			$items[] = self::read_one( $ref, $read_opts );
 		}
 
 		// Exactly one ref → flatten to a single-item envelope. Keeps
@@ -113,6 +123,11 @@ final class Intelligence_Read {
 			);
 		}
 
+		$restricted = self::restricted_dispatch_error( $ref, $parsed, $opts );
+		if ( null !== $restricted ) {
+			return $restricted;
+		}
+
 		/**
 		 * Allow integrations to hydrate a parsed ref before built-in lane dispatch.
 		 *
@@ -148,6 +163,103 @@ final class Intelligence_Read {
 		}
 
 		return Intelligence_Read_Remote::read( $parsed, $remote_opts );
+	}
+
+	/**
+	 * Enforce the `remote_only` and `local_read_policy` dispatch restrictions.
+	 *
+	 * @param string $ref    User-supplied ref.
+	 * @param array  $parsed Parsed ref.
+	 * @param array  $opts   Per-ref options.
+	 * @return array|null Error envelope when the ref is not allowed, null otherwise.
+	 */
+	private static function restricted_dispatch_error( string $ref, array $parsed, array $opts ): ?array {
+		$kind     = (string) ( $parsed['kind'] ?? '' );
+		$source   = strtolower( (string) ( $parsed['source'] ?? '' ) );
+		$is_local = Intelligence_Read_Ref_Parser::KIND_LOCAL_REF === $kind || Intelligence_Read_Ref_Parser::KIND_LOCAL_URL === $kind;
+		$is_conv  = Intelligence_Read_Ref_Parser::KIND_SOURCE_ID === $kind && in_array( $source, array( 'conversation', 'conversations' ), true );
+
+		if ( ! empty( $opts['remote_only'] ) ) {
+			if ( $is_local || $is_conv ) {
+				return Intelligence_Read_Envelope::error(
+					$ref,
+					'Local refs are not read in remote-only mode.',
+					array( 'via' => Intelligence_Read_Envelope::VIA_LOCAL )
+				);
+			}
+
+			$url = (string) ( $parsed['url'] ?? '' );
+			if ( '' !== $url && ! self::is_valid_remote_url( $url ) ) {
+				return Intelligence_Read_Envelope::error(
+					$ref,
+					'URL host is not a valid external host for remote reads.',
+					array( 'via' => Intelligence_Read_Envelope::VIA_URL_MATCH )
+				);
+			}
+		}
+
+		if ( 'publish' === ( $opts['local_read_policy'] ?? '' ) ) {
+			if ( $is_conv || ( $is_local && 'memory' === $source ) ) {
+				return Intelligence_Read_Envelope::error(
+					$ref,
+					'This local source is not readable under the published-only read policy.',
+					array( 'via' => Intelligence_Read_Envelope::VIA_LOCAL )
+				);
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Whether a URL points at a valid external host for remote reads.
+	 *
+	 * Requires http(s), no embedded credentials, a host other than this
+	 * site's own host, and no loopback, private, link-local, or reserved
+	 * address literal. When WordPress is loaded, `wp_http_validate_url()`
+	 * must also accept the URL (operators can allow specific internal hosts
+	 * through its `http_request_host_is_external` filter).
+	 *
+	 * @param string $url Candidate URL.
+	 * @return bool
+	 */
+	public static function is_valid_remote_url( string $url ): bool {
+		$parts = function_exists( 'wp_parse_url' )
+			? wp_parse_url( $url )
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Host smoke fallback when WordPress is not loaded.
+			: parse_url( $url );
+		if ( ! is_array( $parts ) || empty( $parts['host'] ) ) {
+			return false;
+		}
+
+		$scheme = strtolower( (string) ( $parts['scheme'] ?? '' ) );
+		if ( 'http' !== $scheme && 'https' !== $scheme ) {
+			return false;
+		}
+		if ( isset( $parts['user'] ) || isset( $parts['pass'] ) ) {
+			return false;
+		}
+
+		$host = strtolower( trim( (string) $parts['host'], '[].' ) );
+		if ( '' === $host || 'localhost' === $host || str_ends_with( $host, '.localhost' ) ) {
+			return false;
+		}
+
+		if ( Intelligence_Read_Ref_Parser::is_local_url( $url ) ) {
+			return false;
+		}
+
+		if ( false !== filter_var( $host, FILTER_VALIDATE_IP ) ) {
+			if ( false === filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ) {
+				return false;
+			}
+		}
+
+		if ( function_exists( 'wp_http_validate_url' ) && false === wp_http_validate_url( $url ) ) {
+			return false;
+		}
+
+		return true;
 	}
 
 	/**

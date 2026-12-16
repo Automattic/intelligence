@@ -74,7 +74,7 @@ final class Intelligence_Read_Local {
 
 		switch ( $source ) {
 			case 'wiki':
-				return self::read_wiki( $ref, $id );
+				return self::read_wiki( $ref, $id, (string) ( $opts['local_read_policy'] ?? '' ) );
 			case 'memory':
 				return self::read_memory( $ref, $id, $opts );
 		}
@@ -155,16 +155,24 @@ final class Intelligence_Read_Local {
 	 * Delegate to the intelligence/wiki-read per-verb ability and reshape
 	 * the output into the unified read envelope.
 	 *
-	 * @param string $ref  Original ref.
-	 * @param string $slug Article slug, path, or numeric id.
+	 * The wiki-read ability clamps statuses to what the current principal may
+	 * read. Callers acting on behalf of automation (for example pipeline steps
+	 * fed by upstream data) pass the `publish` policy to confine the read to
+	 * published articles regardless of the running principal.
+	 *
+	 * @param string $ref    Original ref.
+	 * @param string $slug   Article slug, path, or numeric id.
+	 * @param string $policy Optional local read policy (`publish`).
 	 * @return array Envelope.
 	 */
-	private static function read_wiki( string $ref, string $slug ): array {
-		$call = Intelligence_Ability_Invoker::invoke_internal(
+	private static function read_wiki( string $ref, string $slug, string $policy = '' ): array {
+		$published_only = 'publish' === $policy;
+		$call           = Intelligence_Ability_Invoker::invoke_internal(
 			'intelligence/wiki-read',
 			array(
 				'slug'   => $slug,
-				'status' => 'any', // match the CLI's default — include private/draft.
+				// Default matches the CLI — the ability still clamps to the principal's visibility.
+				'status' => $published_only ? 'publish' : 'any',
 			)
 		);
 
@@ -201,6 +209,18 @@ final class Intelligence_Read_Local {
 
 		$article = $result['article'];
 		$post_id = (int) ( $article['id'] ?? 0 );
+
+		if ( $published_only && 'publish' !== (string) ( $article['status'] ?? '' ) ) {
+			return Intelligence_Read_Envelope::error(
+				$ref,
+				'Wiki article not found.',
+				array(
+					'source' => 'wiki',
+					'tool'   => 'intelligence/wiki-read',
+					'via'    => Intelligence_Read_Envelope::VIA_LOCAL,
+				)
+			);
+		}
 
 		return Intelligence_Read_Envelope::build(
 			array(
