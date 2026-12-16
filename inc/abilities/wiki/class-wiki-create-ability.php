@@ -136,7 +136,7 @@ class Intelligence_Wiki_Create_Ability extends Intelligence_Wiki_Ability_Base {
 		// post, slugs name a concept. See `resolve_write_parent()`.
 		$parent_ref = trim( (string) ( $input['parent'] ?? '' ) );
 		if ( '' !== $parent_ref && '0' !== $parent_ref ) {
-			$parent_id = Intelligence_Wiki_Helpers::resolve_write_parent( $parent_ref );
+			$parent_id = Intelligence_Wiki_Helpers::resolve_write_parent( $parent_ref, (string) $post_data['post_status'] );
 			if ( is_wp_error( $parent_id ) ) {
 				return array(
 					'success' => false,

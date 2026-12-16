@@ -1052,9 +1052,21 @@ class MCPFetchHandler extends FetchHandler {
 			$metadata['source_url'] = $url_field;
 		}
 
+		// Provider-reported source visibility, so downstream writes can label
+		// pages from fetch context rather than model output.
+		$access     = is_array( $raw_item['access'] ?? null ) ? $raw_item['access'] : array();
+		$visibility = $access['source_visibility'] ?? $raw_item['source_visibility'] ?? '';
+		$visibility = is_scalar( $visibility ) ? trim( (string) $visibility ) : '';
+		if ( '' !== $visibility ) {
+			$metadata['source_visibility'] = $visibility;
+		}
+
 		$engine_data = array();
 		if ( ! empty( $url_field ) ) {
 			$engine_data['source_url'] = $url_field;
+		}
+		if ( '' !== $visibility ) {
+			$engine_data['source_visibility'] = $visibility;
 		}
 		if ( ! empty( $date_field ) ) {
 			$engine_data['original_date_gmt'] = $date_field;
