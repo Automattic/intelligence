@@ -693,7 +693,7 @@ class Intelligence_Wiki_Private_Access {
 	 *
 	 * @return int[]
 	 */
-	private static function hidden_wiki_post_ids(): array {
+	public static function hidden_wiki_post_ids(): array {
 		global $wpdb;
 
 		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;

@@ -29,6 +29,16 @@ class Intelligence_Wiki_Public_Read_Policy {
 	public const VISIBILITY_PRIVATE = 'private';
 
 	/**
+	 * Default graph node limit for principals that cannot see omitted results.
+	 */
+	public const PUBLIC_GRAPH_DEFAULT_LIMIT = 200;
+
+	/**
+	 * Maximum graph node limit for principals that cannot see omitted results.
+	 */
+	public const PUBLIC_GRAPH_MAX_LIMIT = 500;
+
+	/**
 	 * Return the configured wiki corpus visibility. The wiki is private until a
 	 * site deliberately sets it to `public`.
 	 */
@@ -500,6 +510,53 @@ class Intelligence_Wiki_Public_Read_Policy {
 	 */
 	public static function reportable_omitted( int $omitted ): int {
 		return $omitted > 0 && self::can_see_omitted_results() ? $omitted : 0;
+	}
+
+	/**
+	 * Graph node limit to apply for the current principal.
+	 *
+	 * Principals that may see omitted results keep the requested limit (zero
+	 * meaning all). Everyone else gets a bounded read: zero selects the
+	 * default, and larger values are capped at the maximum.
+	 *
+	 * @param int $limit Requested limit. Zero means all.
+	 */
+	public static function graph_limit( int $limit ): int {
+		$limit = max( 0, $limit );
+		if ( self::can_see_omitted_results() ) {
+			return $limit;
+		}
+
+		/** @var array<string,mixed> $limits */
+		$limits = array(
+			'default' => self::PUBLIC_GRAPH_DEFAULT_LIMIT,
+			'max'     => self::PUBLIC_GRAPH_MAX_LIMIT,
+		);
+		if ( function_exists( 'apply_filters' ) ) {
+			/**
+			 * Filters the graph node limits applied to principals that cannot
+			 * see omitted results (for example anonymous visitors of a public wiki).
+			 *
+			 * @param array<string,mixed> $limits Default (`default`) and maximum (`max`) node limits.
+			 */
+			$limits = (array) apply_filters( 'intelligence_public_wiki_graph_limits', $limits );
+		}
+
+		$max     = max( 1, (int) ( $limits['max'] ?? self::PUBLIC_GRAPH_MAX_LIMIT ) );
+		$default = min( $max, max( 1, (int) ( $limits['default'] ?? self::PUBLIC_GRAPH_DEFAULT_LIMIT ) ) );
+
+		return 0 === $limit ? $default : min( $limit, $max );
+	}
+
+	/**
+	 * Whether stored graph totals may be reported to the current principal.
+	 *
+	 * Totals count every stored entity and relation, including those hidden
+	 * by the read policy, so they are reported only to principals that may
+	 * see omitted results.
+	 */
+	public static function can_see_graph_totals(): bool {
+		return self::can_see_omitted_results();
 	}
 
 	/**
