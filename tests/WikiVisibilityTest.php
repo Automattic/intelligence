@@ -169,6 +169,19 @@ class WikiVisibilityTest extends WP_UnitTestCase {
 		self::assertNotContains( $this->post_id, wp_list_pluck( $GLOBALS['wp_query']->posts, 'ID' ), 'main feed excludes private wiki' );
 	}
 
+	public function test_private_visibility_refuses_every_rest_route_spelling(): void {
+		$this->register_with_visibility( 'private' );
+		foreach ( array( 0, self::factory()->user->create( array( 'role' => 'subscriber' ) ) ) as $user_id ) {
+			wp_set_current_user( $user_id );
+			foreach ( array( '/wp/v2/WIKI', '/wp/v2/Wiki/' . $this->post_id, '/wp/v2/wIkI/' . $this->post_id . '/revisions' ) as $route ) {
+				self::assertContains( $this->rest_get( $route )->get_status(), array( 401, 403 ), "{$route} is refused" );
+			}
+		}
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		self::assertSame( 200, $this->rest_get( '/wp/v2/WIKI' )->get_status() );
+	}
+
 	private function assert_blocked_front_end(): void {
 		$slug  = get_post_field( 'post_name', $this->post_id );
 		$paths = array(
