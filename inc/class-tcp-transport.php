@@ -31,6 +31,7 @@ use Automattic\PhpMcpClient\Transport\AbstractTransport;
 use Automattic\PhpMcpClient\Exception\TransportException;
 
 require_once __DIR__ . '/class-intelligence-remote-io-reactor.php';
+require_once __DIR__ . '/class-intelligence-mcp-limits.php';
 
 class Intelligence_Tcp_Transport extends AbstractTransport {
 
@@ -46,11 +47,15 @@ class Intelligence_Tcp_Transport extends AbstractTransport {
 	/** Per-bridge client auth token presented in the first frame. */
 	private string $auth_token;
 
-	public function __construct( string $host, int $port, float $connect_timeout = 5.0, string $auth_token = '' ) {
-		$this->host            = $host;
-		$this->port            = $port;
-		$this->connect_timeout = $connect_timeout;
-		$this->auth_token      = $auth_token;
+	/** Maximum bytes buffered for one message. */
+	private int $max_message_bytes;
+
+	public function __construct( string $host, int $port, float $connect_timeout = 5.0, string $auth_token = '', int $max_message_bytes = 0 ) {
+		$this->host              = $host;
+		$this->port              = $port;
+		$this->connect_timeout   = $connect_timeout;
+		$this->auth_token        = $auth_token;
+		$this->max_message_bytes = $max_message_bytes > 0 ? $max_message_bytes : Intelligence_MCP_Limits::max_response_bytes();
 	}
 
 	/**
@@ -161,18 +166,37 @@ class Intelligence_Tcp_Transport extends AbstractTransport {
 				continue;
 			}
 
+			// Search only the new chunk: the buffer before it has no newline.
+			$offset             = strlen( $this->read_buffer );
 			$this->read_buffer .= $chunk;
 
-			$newline_pos = strpos( $this->read_buffer, "\n" );
+			$newline_pos = strpos( $this->read_buffer, "\n", $offset );
 			if ( false !== $newline_pos ) {
 				return $this->extract_message( $newline_pos );
+			}
+
+			if ( strlen( $this->read_buffer ) > $this->max_message_bytes ) {
+				$this->fail_oversized();
 			}
 		}
 	}
 
 	private function extract_message( int $newline_pos ): string {
+		if ( $newline_pos > $this->max_message_bytes ) {
+			$this->fail_oversized();
+		}
 		$message           = substr( $this->read_buffer, 0, $newline_pos );
 		$this->read_buffer = substr( $this->read_buffer, $newline_pos + 1 );
 		return $message;
+	}
+
+	/**
+	 * Drop the connection after an oversized message; its framing cannot be recovered.
+	 *
+	 * @throws TransportException Always.
+	 */
+	private function fail_oversized(): void {
+		$this->disconnect();
+		throw new TransportException( Intelligence_MCP_Limits::oversized_message( $this->max_message_bytes ) );
 	}
 }

@@ -269,6 +269,14 @@ class Intelligence_UpdateConfigAbility {
 				$config[ $key ] = self::sanitize_object_recursive( $input[ $key ] );
 				if ( 'context_servers' === $key ) {
 					$config[ $key ] = Intelligence_Config_Values::context_servers( $config[ $key ] );
+					require_once dirname( __DIR__ ) . '/class-intelligence-command-server-policy.php';
+					$process_error = Intelligence_Command_Server_Policy::context_servers_write_error( Intelligence_Config::get( $agent_slug )['context_servers'] ?? array(), $config[ $key ] );
+					if ( null !== $process_error ) {
+						return array(
+							'success' => false,
+							'message' => $process_error,
+						);
+					}
 				}
 				$updated = true;
 			}

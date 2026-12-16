@@ -56,6 +56,26 @@ namespace {
 			return $value;
 		}
 	}
+	if ( ! function_exists( 'get_option' ) ) {
+		function get_option( string $key, $default_value = false ) {
+			unset( $key );
+			return $default_value;
+		}
+	}
+	// Shell access is granted, so command servers may start. Studio without a
+	// recorded host path has no bridge script, so setup uses the direct
+	// stdio fallback.
+	if ( ! class_exists( 'Intelligence_Environment' ) ) {
+		class Intelligence_Environment {
+			public static function is_studio(): bool {
+				return true;
+			}
+
+			public static function has_shell(): bool {
+				return true;
+			}
+		}
+	}
 	if ( ! class_exists( 'Intelligence_Config' ) ) {
 		class Intelligence_Config {
 			public static function get( string $agent_slug = '' ): array {

@@ -109,6 +109,9 @@ Abilities registered with `show_in_rest` are also reachable through the core Abi
 | `intelligence_wiki_review_capability` | Capability for the review queue. |
 | `intelligence_frontend_mode`, `intelligence_frontend_section_prefix`, `intelligence_frontend_private_surface_readable` | Frontend route mode and access. |
 | `intelligence_host_has_shell`, `intelligence_host_has_writable_content_directory` | Host capability signals. Both default to `false`. |
+| `intelligence_disallow_command_servers` | Turn stdio command servers off (or back on). Defaults to `true` under `DISALLOW_FILE_MODS` or `INTELLIGENCE_DISALLOW_COMMAND_SERVERS`. |
+| `intelligence_streamable_http_reject_unsafe_urls` | Allow Streamable HTTP MCP servers on private or local addresses. |
+| `intelligence_mcp_max_response_bytes` | Largest single MCP message read from any transport. Default 16 MiB. |
 
 ## Bootstrap
 

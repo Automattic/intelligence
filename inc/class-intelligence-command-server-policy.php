@@ -1,0 +1,311 @@
+<?php
+/**
+ * Command context-server policy.
+ *
+ * One fail-closed gate for every path that starts a configured
+ * context-server `command` (bridge, direct stdio fallback, launcher), the
+ * environment names configuration may set for those processes, and the
+ * capability required to store or change process-launch fields.
+ *
+ * @package Intelligence
+ * @since   1.1.5
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class Intelligence_Command_Server_Policy {
+
+	/**
+	 * Server fields that decide which process runs and with what environment.
+	 */
+	public const PROCESS_FIELDS = array( 'command', 'args', 'env', 'proxy', 'proxy_url' );
+
+	/**
+	 * Proxy map keys config may set. Only the `*_PROXY` names reach a child
+	 * environment; `http`/`https` are URL aliases for the HTTP transport.
+	 */
+	private const PROXY_KEYS = array( 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'HTTP', 'HTTPS' );
+
+	/**
+	 * Proxy keys exported as child-process environment variables.
+	 */
+	private const PROXY_ENV_KEYS = array( 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY' );
+
+	/**
+	 * Exact environment names that change how a loader, shell or interpreter starts.
+	 */
+	private const DENIED_ENV_NAMES = array(
+		'PATH',
+		'ENV',
+		'BASH_ENV',
+		'IFS',
+		'CDPATH',
+		'SHELL',
+		'SHELLOPTS',
+		'BASHOPTS',
+		'PS4',
+		'PROMPT_COMMAND',
+		'ZDOTDIR',
+		'HOME',
+		'NODE_OPTIONS',
+		'NODE_PATH',
+		'PHPRC',
+		'PHP_INI_SCAN_DIR',
+		'RUBYOPT',
+		'RUBYLIB',
+		'PERLLIB',
+		'JAVA_TOOL_OPTIONS',
+		'_JAVA_OPTIONS',
+		'JDK_JAVA_OPTIONS',
+		'GCONV_PATH',
+		'LOCPATH',
+		'HOSTALIASES',
+		'RESOLV_HOST_CONF',
+		'GIT_SSH',
+		'GIT_SSH_COMMAND',
+		'GIT_EXEC_PATH',
+		'GIT_CONFIG_GLOBAL',
+		'OPENSSL_CONF',
+	);
+
+	/**
+	 * Environment name prefixes that change how a loader or interpreter starts.
+	 */
+	private const DENIED_ENV_PREFIXES = array(
+		'LD_',
+		'DYLD_',
+		'PYTHON',
+		'PERL5',
+		'NPM_CONFIG_',
+		'MALLOC_',
+		'GLIBC_',
+		'BUN_',
+		'DENO_',
+		'GIT_CONFIG_',
+	);
+
+	/**
+	 * Whether stdio command servers are disabled for this site.
+	 *
+	 * Honours the `INTELLIGENCE_DISALLOW_COMMAND_SERVERS` constant and
+	 * `DISALLOW_FILE_MODS` (through `wp_is_file_mod_allowed()`); the filter
+	 * can override either.
+	 */
+	public static function commands_disallowed(): bool {
+		$disallowed = ( defined( 'INTELLIGENCE_DISALLOW_COMMAND_SERVERS' ) && INTELLIGENCE_DISALLOW_COMMAND_SERVERS )
+			|| ( function_exists( 'wp_is_file_mod_allowed' ) && ! wp_is_file_mod_allowed( 'intelligence_command_servers' ) );
+
+		if ( function_exists( 'apply_filters' ) ) {
+			/**
+			 * Filters whether configured stdio command servers are disabled.
+			 *
+			 * Defaults to true when `INTELLIGENCE_DISALLOW_COMMAND_SERVERS` or
+			 * `DISALLOW_FILE_MODS` is true.
+			 *
+			 * @since 1.1.5
+			 *
+			 * @param bool $disallowed Whether command servers are disabled.
+			 */
+			$disallowed = (bool) apply_filters( 'intelligence_disallow_command_servers', $disallowed );
+		}
+
+		return $disallowed;
+	}
+
+	/**
+	 * Whether this host may start configured context-server commands.
+	 *
+	 * Every spawn path checks this gate and fails closed when it is false.
+	 */
+	public static function can_spawn_commands(): bool {
+		if ( ! class_exists( 'Intelligence_Environment' ) ) {
+			require_once __DIR__ . '/class-intelligence-environment.php';
+		}
+
+		return ! self::commands_disallowed() && Intelligence_Environment::has_shell();
+	}
+
+	/**
+	 * Explain why a configured command was not started.
+	 */
+	public static function spawn_denied_message(): string {
+		if ( self::commands_disallowed() ) {
+			return 'Command context servers are disabled on this site (INTELLIGENCE_DISALLOW_COMMAND_SERVERS or DISALLOW_FILE_MODS). Use a streamable-http server instead.';
+		}
+
+		return 'Command context servers need host shell access, which is not enabled on this host (intelligence_host_has_shell). Use a streamable-http server instead.';
+	}
+
+	/**
+	 * Whether a proxy map key is one config may set.
+	 *
+	 * @param mixed $key Proxy map key.
+	 */
+	public static function is_allowed_proxy_key( $key ): bool {
+		return is_string( $key ) && in_array( strtoupper( $key ), self::PROXY_KEYS, true );
+	}
+
+	/**
+	 * Whether an environment name is rejected for configured child processes.
+	 *
+	 * @param mixed $key Environment variable name.
+	 */
+	public static function is_denied_env_key( $key ): bool {
+		if ( ! is_string( $key ) || ! preg_match( '/^[A-Za-z_][A-Za-z0-9_]*$/', $key ) ) {
+			return true;
+		}
+
+		$upper = strtoupper( $key );
+		if ( in_array( $upper, self::DENIED_ENV_NAMES, true ) ) {
+			return true;
+		}
+		foreach ( self::DENIED_ENV_PREFIXES as $prefix ) {
+			if ( str_starts_with( $upper, $prefix ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Return the proxy variables config may export to a child environment.
+	 *
+	 * @param mixed $proxy Configured proxy map.
+	 * @return array<string,string>
+	 */
+	public static function proxy_env( $proxy ): array {
+		$env = array();
+		foreach ( is_array( $proxy ) ? $proxy : array() as $key => $value ) {
+			if ( is_string( $key ) && in_array( strtoupper( $key ), self::PROXY_ENV_KEYS, true ) && is_scalar( $value ) ) {
+				$env[ $key ] = (string) $value;
+			}
+		}
+
+		return $env;
+	}
+
+	/**
+	 * Drop malformed and loader/interpreter environment names.
+	 *
+	 * @param array $env Candidate environment map.
+	 * @return array<string,string>
+	 */
+	public static function child_env( array $env ): array {
+		$allowed = array();
+		foreach ( $env as $key => $value ) {
+			if ( ! self::is_denied_env_key( $key ) && is_scalar( $value ) ) {
+				$allowed[ (string) $key ] = (string) $value;
+			}
+		}
+
+		return $allowed;
+	}
+
+	/**
+	 * Whether the current principal may store or change process-launch fields.
+	 *
+	 * Multisite requires `manage_network_options` (super admin); single site
+	 * keeps `manage_options`. WP-CLI already runs with host shell access.
+	 */
+	public static function can_manage_process_fields(): bool {
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			return true;
+		}
+		if ( ! function_exists( 'current_user_can' ) ) {
+			return false;
+		}
+		if ( function_exists( 'is_multisite' ) && is_multisite() ) {
+			return current_user_can( 'manage_network_options' );
+		}
+
+		return current_user_can( 'manage_options' );
+	}
+
+	/**
+	 * Validate a context_servers write against the stored servers.
+	 *
+	 * @param mixed $existing Stored context_servers map.
+	 * @param mixed $incoming Candidate context_servers map.
+	 * @return string|null Error message, or null when the write is allowed.
+	 */
+	public static function context_servers_write_error( $existing, $incoming ): ?string {
+		$existing = is_array( $existing ) ? $existing : array();
+		$incoming = is_array( $incoming ) ? $incoming : array();
+
+		foreach ( $incoming as $server ) {
+			if ( ! is_array( $server ) ) {
+				continue;
+			}
+			foreach ( is_array( $server['proxy'] ?? null ) ? $server['proxy'] : array() as $key => $value ) {
+				unset( $value );
+				if ( ! self::is_allowed_proxy_key( $key ) ) {
+					return sprintf( 'Context server proxy key "%s" is not allowed. Use HTTP_PROXY, HTTPS_PROXY, NO_PROXY or ALL_PROXY.', is_string( $key ) ? $key : (string) $key );
+				}
+			}
+			foreach ( is_array( $server['env'] ?? null ) ? $server['env'] : array() as $key => $value ) {
+				unset( $value );
+				if ( self::is_denied_env_key( $key ) ) {
+					return sprintf( 'Context server env key "%s" is not allowed.', is_string( $key ) ? $key : (string) $key );
+				}
+			}
+		}
+
+		$changed = self::changed_process_servers( $existing, $incoming );
+		if ( empty( $changed ) ) {
+			return null;
+		}
+
+		if ( ! self::can_manage_process_fields() ) {
+			return 'Changing context server command, args, env or proxy requires network administrator access on multisite (manage_network_options).';
+		}
+
+		foreach ( $changed as $key ) {
+			if ( '' !== self::field_signature( $incoming[ $key ] ?? array(), 'command' ) && self::commands_disallowed() ) {
+				return self::spawn_denied_message();
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Return incoming server keys whose process-launch fields differ from storage.
+	 *
+	 * @param array $existing Stored servers.
+	 * @param array $incoming Candidate servers.
+	 * @return string[]
+	 */
+	private static function changed_process_servers( array $existing, array $incoming ): array {
+		$changed = array();
+		foreach ( $incoming as $key => $server ) {
+			$before = is_array( $existing[ $key ] ?? null ) ? $existing[ $key ] : array();
+			$after  = is_array( $server ) ? $server : array();
+			foreach ( self::PROCESS_FIELDS as $field ) {
+				if ( self::field_signature( $before, $field ) !== self::field_signature( $after, $field ) ) {
+					$changed[] = (string) $key;
+					break;
+				}
+			}
+		}
+
+		return $changed;
+	}
+
+	/**
+	 * Canonical comparison value for one server field; empty values match absent ones.
+	 *
+	 * @param array  $server Server config.
+	 * @param string $field  Field name.
+	 */
+	private static function field_signature( array $server, string $field ): string {
+		$value = $server[ $field ] ?? null;
+		if ( null === $value || '' === $value || array() === $value ) {
+			return '';
+		}
+
+		return (string) json_encode( $value ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Comparison key only; also loaded before WordPress in standalone clients.
+	}
+}

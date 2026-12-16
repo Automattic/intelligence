@@ -29,6 +29,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/../class-intelligence-mcp-limits.php';
+
 if ( ! class_exists( __NAMESPACE__ . '\\MCPFetchContract' ) ) {
 	require_once __DIR__ . '/class-mcp-fetch-contract.php';
 }
@@ -682,7 +684,7 @@ class MCPFetchHandler extends FetchHandler {
 	 * @return array Pipeline items array with { items: [...] } shape.
 	 */
 	private function normalizeResult( string $text, string $server_key, string $provider, string $tool ): array {
-		$decoded = json_decode( $text, true );
+		$decoded = json_decode( $text, true, \Intelligence_MCP_Limits::JSON_DEPTH );
 
 		// Plain text (non-JSON) — single item.
 		if ( null === $decoded ) {
@@ -1516,7 +1518,7 @@ class MCPFetchHandler extends FetchHandler {
 			return array();
 		}
 
-		$decoded = json_decode( $body, true );
+		$decoded = json_decode( $body, true, \Intelligence_MCP_Limits::JSON_DEPTH );
 		return is_array( $decoded ) ? $decoded : array();
 	}
 

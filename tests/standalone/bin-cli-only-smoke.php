@@ -313,6 +313,12 @@ if ( ! function_exists( 'posix_setsid' ) || ! function_exists( 'pcntl_exec' ) ) 
 		if ( ! defined( 'ABSPATH' ) ) {
 			define( 'ABSPATH', $root . '/' );
 		}
+		if ( ! function_exists( 'apply_filters' ) ) {
+			// This host grants shell access, so command servers may start.
+			function apply_filters( string $hook, $value ) {
+				return 'intelligence_host_has_shell' === $hook ? true : $value;
+			}
+		}
 		require_once $root . '/vendor/autoload.php';
 		require_once $root . '/inc/class-intelligence-managed-stdio-transport.php';
 		$secret    = 'launcher-env-' . bin2hex( random_bytes( 6 ) );

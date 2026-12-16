@@ -47,6 +47,9 @@
  *   --state-dir=PATH        Where to write the state file. Default ~/.intelligence.
  *   --server-key=NAME       State-file basename suffix. Default 'default'.
  *   --instance-token=TOKEN  Unique manager-issued ownership token.
+ *   --max-frame-bytes=N     Largest single upstream message forwarded to a
+ *                           client (default 16 MiB). A child that writes a
+ *                           longer line is torn down with its connection.
  *
  * Client authentication: the bridge generates a random per-instance auth
  * token and records it in its owner-only (0600) state file. Every client must
@@ -107,6 +110,27 @@ const stateFile = join(stateDir, `mcp-bridge-${serverKey}.json`);
 const authToken = randomBytes(32).toString('hex');
 const AUTH_FRAME_TIMEOUT_MS = 5000;
 const AUTH_FRAME_MAX_BYTES = 1024;
+
+// Upper bound on one upstream (child → client) message. Matches the PHP
+// transports' `intelligence_mcp_max_response_bytes` default.
+const MAX_FRAME_BYTES = (() => {
+	const raw = parseInt(args['max-frame-bytes'] || '', 10);
+	return Number.isNaN(raw) || raw < 1024 ? 16 * 1024 * 1024 : raw;
+})();
+
+/**
+ * Track the length of the unterminated trailing line across stdout chunks.
+ * Returns the new pending length, or -1 once any line exceeds MAX_FRAME_BYTES.
+ */
+function pendingFrameBytes(pending, chunk) {
+	const first = chunk.indexOf(0x0a);
+	if (first === -1) {
+		const total = pending + chunk.length;
+		return total > MAX_FRAME_BYTES ? -1 : total;
+	}
+	if (pending + first > MAX_FRAME_BYTES) return -1;
+	return chunk.length - chunk.lastIndexOf(0x0a) - 1;
+}
 
 // Concurrent-client ceiling. 8 is a generous default for a personal-agent
 // install (chat-orchestrator + pipeline AS workers + CLI + REST), low
@@ -446,6 +470,7 @@ function attachClient(socket, firstFrame, warm = null) {
 	};
 	const ledgerOutbound = data => {
 		session.outbound += data.toString('utf8');
+		if (!data.includes(0x0a)) return;
 		let newline;
 		while ((newline = session.outbound.indexOf('\n')) !== -1) {
 			const frame = parseFrame(session.outbound.slice(0, newline));
@@ -630,7 +655,24 @@ function attachClient(socket, firstFrame, warm = null) {
 	// long-running tool call that streams output back over many seconds
 	// keeps the connection alive even if the client sends no further
 	// requests in the meantime.
+	let outboundPending = 0;
+	let oversized = false;
 	const onChildData = data => {
+		if (oversized) return;
+		outboundPending = pendingFrameBytes(outboundPending, data);
+		if (outboundPending === -1) {
+			// Forward this chunk so the client sees the limit was exceeded and
+			// reports it, then drop the connection: framing cannot recover.
+			oversized = true;
+			console.error(`MCP bridge: upstream message exceeded ${MAX_FRAME_BYTES} bytes; closing connection.`);
+			session.cancelled = true;
+			session.outbound = '';
+			try {
+				socket.write(data);
+			} catch {}
+			detach('frame-too-large');
+			return;
+		}
 		ledgerOutbound(data);
 		if (!childResponded) {
 			childResponded = true;
@@ -769,6 +811,7 @@ function startWarmServer() {
 	const startedAt = Date.now();
 	let stdoutBuffer = Buffer.alloc(0);
 	let settled = false;
+	let pending = 0;
 
 	mcp.stderr.on('data', forwardStderr);
 
@@ -788,6 +831,11 @@ function startWarmServer() {
 	};
 
 	const onData = chunk => {
+		pending = pendingFrameBytes(pending, chunk);
+		if (pending === -1) {
+			settle(null);
+			return;
+		}
 		stdoutBuffer = Buffer.concat([stdoutBuffer, chunk]);
 		let newline;
 		while ((newline = stdoutBuffer.indexOf(0x0a)) !== -1) {
@@ -831,7 +879,19 @@ const forwardStderr = d => process.stderr.write(d);
  */
 function makeWarm(mcp, result, leftover, startedAt, initMs = 0) {
 	const warm = { mcp, result, leftover, startedAt, forwardStderr };
-	warm.hold = more => { warm.leftover = Buffer.concat([warm.leftover, more]); };
+	warm.hold = more => {
+		warm.leftover = Buffer.concat([warm.leftover, more]);
+		if (warm.leftover.length <= MAX_FRAME_BYTES) return;
+		// An idle server holding more than one message's worth is not reusable.
+		const index = warmPool.indexOf(warm);
+		if (index !== -1) warmPool.splice(index, 1);
+		mcp.stdout.removeListener('data', warm.hold);
+		warm.leftover = Buffer.alloc(0);
+		clearTimeout(warm.renewal);
+		clearTimeout(warm.expiry);
+		killGroup(mcp.pid, 'SIGKILL');
+		refillWarmPool();
+	};
 	warm.onExit = () => {
 		clearTimeout(warm.renewal);
 		clearTimeout(warm.expiry);

@@ -16,6 +16,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/../class-intelligence-mcp-limits.php';
+
 use Automattic\PhpMcpClient\Client\McpClient;
 
 require_once __DIR__ . '/../class-intelligence-config-values.php';
@@ -490,7 +492,7 @@ class Intelligence_DiscoverAbility {
 	 * @return string Validated label, or ''.
 	 */
 	private static function extract_profile_field( string $text, array $labels, string $username, bool $single_record = true ): string {
-		$decoded = json_decode( $text, true );
+		$decoded = json_decode( $text, true, Intelligence_MCP_Limits::JSON_DEPTH );
 		if ( ! is_array( $decoded ) ) {
 			return '';
 		}
@@ -631,7 +633,7 @@ class Intelligence_DiscoverAbility {
 	 * from each item in the array.
 	 */
 	private static function extract_list_items( string $text): array {
-		$decoded = json_decode( $text, true );
+		$decoded = json_decode( $text, true, Intelligence_MCP_Limits::JSON_DEPTH );
 		if ( is_array( $decoded ) ) {
 			$list = self::find_item_list( $decoded );
 			if ( ! empty( $list ) ) {

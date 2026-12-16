@@ -150,12 +150,16 @@ if ( isset( $argv[1] ) && '--worker' === $argv[1] ) {
 		}
 	}
 
+	// Shell access is granted, so command servers may start. Studio without a
+	// recorded host path has no bridge script, so the client takes the
+	// direct stdio fallback this smoke exercises.
 	class Intelligence_Environment {
-		public static function is_studio(): bool { return false; }
-		public static function has_shell(): bool { return false; }
+		public static function is_studio(): bool { return true; }
+		public static function has_shell(): bool { return true; }
 	}
 
 	function apply_filters( string $hook, $value ) { unset( $hook ); return $value; }
+	function get_option( string $key, $default_value = false ) { unset( $key ); return $default_value; }
 	function wp_json_encode( $value ): string { return (string) json_encode( $value ); }
 
 	require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-context-client.php';

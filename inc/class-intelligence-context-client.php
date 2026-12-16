@@ -33,6 +33,10 @@ require_once __DIR__ . '/class-intelligence-stale-bridge-session-exception.php';
 if ( ! class_exists( 'Intelligence_Environment' ) ) {
 	require_once __DIR__ . '/class-intelligence-environment.php';
 }
+if ( ! class_exists( 'Intelligence_Command_Server_Policy' ) ) {
+	require_once __DIR__ . '/class-intelligence-command-server-policy.php';
+}
+require_once __DIR__ . '/class-intelligence-mcp-limits.php';
 require_once __DIR__ . '/class-intelligence-context-bridge-manager.php';
 require_once __DIR__ . '/class-intelligence-context-request-deadline.php';
 require_once __DIR__ . '/class-intelligence-remote-io-reactor.php';
@@ -345,6 +349,12 @@ class Intelligence_Context_Client {
 				$deadline,
 				self::streamable_http_proxy_url( $sc )
 			);
+		}
+
+		// Every command path (bridge reuse, bridge start, direct fallback)
+		// shares one fail-closed host gate.
+		if ( ! Intelligence_Command_Server_Policy::can_spawn_commands() ) {
+			throw new \RuntimeException( Intelligence_Command_Server_Policy::spawn_denied_message() ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception message, not rendered output.
 		}
 
 		// Try an existing bridge first.
@@ -720,6 +730,12 @@ class Intelligence_Context_Client {
 				'success' => false,
 				'error'   => 'No context server configured. Run setup to configure a context server.',
 			);
+		} elseif ( ! Intelligence_Command_Server_Policy::can_spawn_commands() ) {
+			return array(
+				'success'       => false,
+				'error'         => "{$sc['server_label']} connection failed: " . Intelligence_Command_Server_Policy::spawn_denied_message(),
+				'failure_class' => 'command_servers_unavailable',
+			);
 		}
 
 		$label      = $sc['server_label'];
@@ -731,7 +747,7 @@ class Intelligence_Context_Client {
 			return self::authentication_failure_result( $label, $auth_error, $sc, $effective_key );
 		}
 
-		$proxy_vars         = is_array( $sc['proxy'] ) ? $sc['proxy'] : array();
+		$proxy_vars         = Intelligence_Command_Server_Policy::proxy_env( $sc['proxy'] );
 		$proxy_env_snapshot = self::snapshot_proxy_env( $proxy_vars );
 
 		$client              = null;
@@ -1701,7 +1717,7 @@ class Intelligence_Context_Client {
 				);
 			}
 
-			$decoded = json_decode( $text, true );
+			$decoded = Intelligence_MCP_Limits::json_decode( $text );
 
 			if ( is_array( $decoded ) && ! empty( $decoded['tools'] ) ) {
 				$tools = self::normalize_tool_schemas( $decoded['tools'] );

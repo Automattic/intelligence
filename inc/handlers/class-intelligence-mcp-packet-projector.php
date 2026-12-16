@@ -40,6 +40,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/../class-intelligence-mcp-limits.php';
+
 /**
  * Projects MCP-origin DataPackets into compact prompt-facing copies.
  *
@@ -247,7 +249,7 @@ final class Intelligence_MCP_Packet_Projector {
 			return null;
 		}
 
-		$decoded = json_decode( $body, true );
+		$decoded = json_decode( $body, true, \Intelligence_MCP_Limits::JSON_DEPTH );
 		if ( JSON_ERROR_NONE !== json_last_error() ) {
 			return null;
 		}

@@ -13,6 +13,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 // phpcs:disable WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec -- Context MCP bridging intentionally reaches the host shell after an explicit host capability check.
 
+if ( ! class_exists( 'Intelligence_Command_Server_Policy' ) ) {
+	require_once __DIR__ . '/class-intelligence-command-server-policy.php';
+}
+require_once __DIR__ . '/class-intelligence-mcp-limits.php';
+
 /**
  * Host-side MCP bridge lifecycle helpers.
  */
@@ -198,6 +203,7 @@ class Intelligence_Context_Bridge_Manager {
 				'--server-key=' . escapeshellarg( $cache_key ),
 				'--state-dir=' . escapeshellarg( $bridge_dir ),
 				'--instance-token=' . escapeshellarg( bin2hex( random_bytes( 16 ) ) ),
+				'--max-frame-bytes=' . (int) Intelligence_MCP_Limits::max_response_bytes(),
 				'--child-env-stdin',
 			);
 
@@ -601,7 +607,9 @@ class Intelligence_Context_Bridge_Manager {
 	 * Build command, args and environment for a direct stdio subprocess.
 	 *
 	 * Env vars are returned as a proc_open environment, never as command
-	 * arguments, so credentials do not appear in process listings.
+	 * arguments, so credentials do not appear in process listings. Only the
+	 * allowlisted proxy variables are taken from `$proxy`, and loader or
+	 * interpreter variables are dropped from both maps.
 	 *
 	 * @param string $command  The MCP server command.
 	 * @param array  $args     Command arguments.
@@ -610,14 +618,9 @@ class Intelligence_Context_Bridge_Manager {
 	 * @return array [ command, args, env|null ] tuple.
 	 */
 	public static function build_spawn_command( string $command, array $args, array $proxy, array $auth_env = array() ): array {
-		$env_vars = array();
-
-		foreach ( array_merge( $proxy, $auth_env ) as $key => $value ) {
-			if ( ! is_string( $key ) || ! preg_match( '/^[A-Za-z_][A-Za-z0-9_]*$/', $key ) ) {
-				continue;
-			}
-			$env_vars[ $key ] = (string) $value;
-		}
+		$env_vars = Intelligence_Command_Server_Policy::child_env(
+			array_merge( Intelligence_Command_Server_Policy::proxy_env( $proxy ), $auth_env )
+		);
 
 		if ( empty( $env_vars ) ) {
 			return array( $command, $args, null );
@@ -667,12 +670,7 @@ class Intelligence_Context_Bridge_Manager {
 			$env = array_merge( $env, $decoded );
 		}
 
-		$upstream_env = array();
-		foreach ( $env as $key => $value ) {
-			if ( is_string( $key ) && preg_match( '/^[A-Za-z_][A-Za-z0-9_]*$/', $key ) && is_scalar( $value ) ) {
-				$upstream_env[ $key ] = (string) $value;
-			}
-		}
+		$upstream_env = Intelligence_Command_Server_Policy::child_env( $env );
 
 		$proxy_env = array();
 		foreach ( array( 'HTTPS_PROXY', 'HTTP_PROXY' ) as $key ) {
@@ -869,7 +867,7 @@ class Intelligence_Context_Bridge_Manager {
 	 * Whether this host can manage long-lived MCP bridge processes.
 	 */
 	private static function has_process_runtime(): bool {
-		return Intelligence_Environment::has_shell();
+		return Intelligence_Command_Server_Policy::can_spawn_commands();
 	}
 
 	/**

@@ -21,6 +21,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/../class-intelligence-mcp-limits.php';
+
 use Automattic\PhpMcpClient\Client\McpClient;
 
 /**
@@ -1496,7 +1498,7 @@ class Intelligence_Search_Remote {
 
 	/** Extract declared totals and continuation from JSON and MCP content wrappers. */
 	private static function response_metadata_from_raw( string $raw ): array {
-		$data = json_decode( $raw, true );
+		$data = json_decode( $raw, true, Intelligence_MCP_Limits::JSON_DEPTH );
 		if ( ! is_array( $data ) ) {
 			return array(
 				'continuation'        => '',
@@ -1506,7 +1508,7 @@ class Intelligence_Search_Remote {
 		if ( is_array( $data['content'] ?? null ) ) {
 			foreach ( $data['content'] as $content ) {
 				if ( is_array( $content ) && is_string( $content['text'] ?? null ) ) {
-					$decoded = json_decode( $content['text'], true );
+					$decoded = json_decode( $content['text'], true, Intelligence_MCP_Limits::JSON_DEPTH );
 					if ( is_array( $decoded ) ) {
 						$data = $decoded;
 						break;
