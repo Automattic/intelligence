@@ -70,6 +70,11 @@ function intelligence_bootstrap(): void {
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-post-type.php';
 	Intelligence_Wiki_Post_Type::register();
 
+	// Wiki taxonomies — wiki_category/wiki_tag, registered with the post type,
+	// plus the one-time migration off the shared core category/post_tag.
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-taxonomies.php';
+	Intelligence_Wiki_Taxonomies::register();
+
 	// Wiki root metadata — filter-backed conventions for top-level scopes.
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-roots.php';
 

@@ -641,11 +641,10 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 	}
 
 	/**
-	 * Assign `post_tag` terms to a freshly written post. Terms are
-	 * created on-the-fly by `wp_set_object_terms()` — the wiki CPT
-	 * declares `post_tag` support at registration time, so vault tags
-	 * land in the native WordPress tag vocabulary alongside everything
-	 * else on the site. No importer-specific taxonomy needed.
+	 * Assign `wiki_tag` terms to a freshly written post. Terms are
+	 * created on-the-fly by `wp_set_object_terms()` in the wiki's own
+	 * tag taxonomy, so vault tags stay out of the site's core `post_tag`
+	 * vocabulary and follow the wiki's visibility.
 	 */
 	private static function apply_tags( int $post_id, array $entity ): void {
 		if ( $post_id <= 0 ) {
@@ -655,7 +654,8 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 		if ( ! is_array( $tags ) || empty( $tags ) ) {
 			return;
 		}
-		wp_set_object_terms( $post_id, array_values( array_unique( array_map( 'strval', $tags ) ) ), 'post_tag', false );
+		$taxonomy = class_exists( 'Intelligence_Wiki_Taxonomies' ) ? Intelligence_Wiki_Taxonomies::TAG : 'wiki_tag';
+		wp_set_object_terms( $post_id, array_values( array_unique( array_map( 'strval', $tags ) ) ), $taxonomy, false );
 	}
 
 	// ==================================================================

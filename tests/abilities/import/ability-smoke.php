@@ -14,7 +14,7 @@
  *        provide PendingActionHelper
  *   [7]  apply_plan dispatches to wiki-upsert for regular notes and
  *        wiki-observe for daily notes, stamps source_id/hash meta,
- *        and assigns post_tag terms
+ *        and assigns wiki_tag terms
  *
  *   php tests/abilities/import/ability-smoke.php
  */
@@ -431,28 +431,27 @@ if ( ! $had_source_meta && function_exists( 'get_posts' ) ) {
 }
 imp_assert( $had_source_meta, 'at least one post has source_id meta' );
 
-// Tags: at least one post got post_tag terms assigned. The importer
-// uses the native WordPress tag taxonomy — no custom wiki_tag
-// taxonomy — because the wiki CPT already declares post_tag support.
+// Tags: at least one post got wiki_tag terms assigned. The importer
+// uses the wiki's own tag taxonomy, never the site's core post_tag.
 $had_tag_assign = false;
 foreach ( $GLOBALS['__assigned_terms'] as $pid => $taxes ) {
-	// Must be post_tag specifically — assert no wiki_tag taxonomy sneaks in.
-	imp_assert( ! isset( $taxes['wiki_tag'] ), 'no wiki_tag taxonomy used' );
-	if ( isset( $taxes['post_tag'] ) && ! empty( $taxes['post_tag'] ) ) {
+	// Must be wiki_tag specifically — assert core post_tag is never written.
+	imp_assert( ! isset( $taxes['post_tag'] ), 'no core post_tag taxonomy used' );
+	if ( isset( $taxes['wiki_tag'] ) && ! empty( $taxes['wiki_tag'] ) ) {
 		$had_tag_assign = true;
 	}
 }
 
 if ( ! $had_tag_assign && ! empty( $posts_with_source_meta ) && function_exists( 'wp_get_object_terms' ) ) {
 	foreach ( $posts_with_source_meta as $post_id ) {
-		$terms = wp_get_object_terms( (int) $post_id, 'post_tag', array( 'fields' => 'ids' ) );
+		$terms = wp_get_object_terms( (int) $post_id, 'wiki_tag', array( 'fields' => 'ids' ) );
 		if ( ! is_wp_error( $terms ) && ! empty( $terms ) ) {
 			$had_tag_assign = true;
 			break;
 		}
 	}
 }
-imp_assert( $had_tag_assign, 'post_tag terms assigned to at least one post' );
+imp_assert( $had_tag_assign, 'wiki_tag terms assigned to at least one post' );
 
 // =====================================================================
 echo "\n[8] adapters() returns registered sources\n";

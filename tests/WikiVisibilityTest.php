@@ -182,6 +182,125 @@ class WikiVisibilityTest extends WP_UnitTestCase {
 		self::assertSame( 200, $this->rest_get( '/wp/v2/WIKI' )->get_status() );
 	}
 
+	public function test_wiki_taxonomies_follow_visibility(): void {
+		foreach ( array( 'public' => true, 'private' => false ) as $visibility => $is_public ) {
+			$this->register_with_visibility( $visibility );
+
+			self::assertFalse( is_object_in_taxonomy( 'wiki', 'category' ), "{$visibility}: wiki does not use core category" );
+			self::assertFalse( is_object_in_taxonomy( 'wiki', 'post_tag' ), "{$visibility}: wiki does not use core post_tag" );
+			self::assertSame( array( 'wiki_category', 'wiki_tag' ), get_object_taxonomies( 'wiki' ), $visibility );
+			self::assertTrue( is_taxonomy_hierarchical( 'wiki_category' ) );
+			self::assertFalse( is_taxonomy_hierarchical( 'wiki_tag' ) );
+
+			foreach ( array( 'wiki_category', 'wiki_tag' ) as $taxonomy ) {
+				$object = get_taxonomy( $taxonomy );
+				self::assertSame( $is_public, $object->public, "{$visibility}: {$taxonomy} public" );
+				self::assertSame( $is_public, $object->show_in_nav_menus, "{$visibility}: {$taxonomy} nav menus" );
+				self::assertTrue( $object->publicly_queryable, "{$visibility}: {$taxonomy} queryable" );
+				self::assertTrue( $object->show_in_rest, "{$visibility}: {$taxonomy} REST" );
+				self::assertSame( $is_public, array_key_exists( $taxonomy, $this->sitemap_taxonomies() ), "{$visibility}: {$taxonomy} sitemap" );
+			}
+		}
+	}
+
+	public function test_private_visibility_gates_wiki_taxonomies(): void {
+		$this->register_with_visibility( 'private' );
+		// Term writes run as a principal who may view the wiki (editor, REST, CLI, cron).
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$tag = self::factory()->term->create( array( 'taxonomy' => 'wiki_tag', 'name' => 'acme-merger', 'slug' => 'acme-merger' ) );
+		$cat = self::factory()->term->create( array( 'taxonomy' => 'wiki_category', 'name' => 'Projects', 'slug' => 'projects' ) );
+		wp_set_object_terms( $this->post_id, array( $tag ), 'wiki_tag' );
+		wp_set_object_terms( $this->post_id, array( $cat ), 'wiki_category' );
+
+		foreach ( array( 0, self::factory()->user->create( array( 'role' => 'subscriber' ) ) ) as $user_id ) {
+			wp_set_current_user( $user_id );
+			foreach ( array( '/wp/v2/wiki-tags', '/wp/v2/WIKI-TAGS', '/wp/v2/wiki-tags/' . $tag, '/wp/v2/wiki-categories', '/wp/v2/wiki-categories/' . $cat ) as $route ) {
+				self::assertContains( $this->rest_get( $route )->get_status(), array( 401, 403 ), "{$route} is refused" );
+			}
+
+			$request = new WP_REST_Request( 'GET', '/wp/v2/search' );
+			$request->set_param( 'type', 'term' );
+			$request->set_param( 'search', 'acme' );
+			$search = rest_do_request( $request );
+			self::assertNotContains( $tag, wp_list_pluck( (array) $search->get_data(), 'id' ), 'term search leaves out wiki terms' );
+
+			foreach ( array( get_term_link( $tag, 'wiki_tag' ), get_term_link( $cat, 'wiki_category' ), home_url( '/?wiki_tag=acme-merger' ) ) as $url ) {
+				$this->go_to( $url );
+				self::assertTrue( is_404(), "{$url} is a 404" );
+				self::assertSame( array(), $GLOBALS['wp_query']->posts, "{$url} loads no wiki posts" );
+			}
+
+			self::assertSame( array(), get_terms( array( 'taxonomy' => 'wiki_tag', 'hide_empty' => false ) ), 'front-end term queries return no wiki terms' );
+			self::assertArrayNotHasKey( 'wiki_tag', $this->sitemap_taxonomies() );
+		}
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		self::assertSame( 200, $this->rest_get( '/wp/v2/wiki-tags' )->get_status() );
+		self::assertSame( 200, $this->rest_get( '/wp/v2/wiki-tags/' . $tag )->get_status() );
+		$this->go_to( get_term_link( $tag, 'wiki_tag' ) );
+		self::assertFalse( is_404(), 'editor sees the wiki tag archive' );
+		self::assertContains( $this->post_id, wp_list_pluck( $GLOBALS['wp_query']->posts, 'ID' ) );
+	}
+
+	public function test_public_visibility_serves_wiki_taxonomies(): void {
+		$this->register_with_visibility( 'public' );
+		$tag = self::factory()->term->create( array( 'taxonomy' => 'wiki_tag', 'name' => 'roadmap', 'slug' => 'roadmap' ) );
+		wp_set_object_terms( $this->post_id, array( $tag ), 'wiki_tag' );
+		wp_set_current_user( 0 );
+
+		self::assertSame( 200, $this->rest_get( '/wp/v2/wiki-tags' )->get_status() );
+		$this->go_to( get_term_link( $tag, 'wiki_tag' ) );
+		self::assertFalse( is_404() );
+		self::assertContains( $this->post_id, wp_list_pluck( $GLOBALS['wp_query']->posts, 'ID' ) );
+	}
+
+	public function test_migration_moves_core_terms_to_wiki_taxonomies(): void {
+		$this->register_with_visibility( 'private' );
+		delete_option( Intelligence_Wiki_Taxonomies::MIGRATION_OPTION );
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $admin );
+
+		$parent  = self::factory()->category->create( array( 'name' => 'Projects', 'slug' => 'projects' ) );
+		$child   = self::factory()->category->create( array( 'name' => 'Acme', 'slug' => 'acme', 'parent' => $parent ) );
+		$tag     = self::factory()->tag->create( array( 'name' => 'Acme Merger', 'slug' => 'acme-merger' ) );
+		$shared  = self::factory()->tag->create( array( 'name' => 'News', 'slug' => 'news' ) );
+		$post_id = self::factory()->post->create( array( 'post_status' => 'publish' ) );
+		wp_set_object_terms( $post_id, array( $shared ), 'post_tag' );
+		// Earlier versions registered core taxonomies on the wiki, so wiki posts carry core terms.
+		wp_set_object_terms( $this->post_id, array( $child ), 'category' );
+		wp_set_object_terms( $this->post_id, array( $tag, $shared ), 'post_tag' );
+
+		// The migration must not depend on the principal's read access.
+		wp_set_current_user( 0 );
+		$dry = Intelligence_Wiki_Taxonomies::migrate_all( true );
+		wp_set_current_user( $admin );
+		self::assertSame( 1, $dry['posts'] );
+		self::assertEmpty( term_exists( 'acme', 'wiki_category' ), 'dry run creates no terms' );
+		self::assertCount( 2, wp_get_object_terms( $this->post_id, 'post_tag' ), 'dry run detaches nothing' );
+		self::assertFalse( Intelligence_Wiki_Taxonomies::migration_complete() );
+
+		wp_set_current_user( 0 );
+		Intelligence_Wiki_Taxonomies::migrate_all();
+		wp_set_current_user( $admin );
+		self::assertTrue( Intelligence_Wiki_Taxonomies::migration_complete() );
+		self::assertSame( array(), wp_get_object_terms( $this->post_id, array( 'category', 'post_tag' ) ), 'wiki post is detached from core terms' );
+		self::assertEqualsCanonicalizing( array( 'acme-merger', 'news' ), wp_get_object_terms( $this->post_id, 'wiki_tag', array( 'fields' => 'slugs' ) ) );
+		self::assertSame( array( 'acme' ), wp_get_object_terms( $this->post_id, 'wiki_category', array( 'fields' => 'slugs' ) ) );
+		$wiki_child  = get_term_by( 'slug', 'acme', 'wiki_category' );
+		$wiki_parent = get_term_by( 'slug', 'projects', 'wiki_category' );
+		self::assertSame( $wiki_parent->term_id, $wiki_child->parent, 'category hierarchy is preserved' );
+		self::assertSame( array( $shared ), wp_get_object_terms( $post_id, 'post_tag', array( 'fields' => 'ids' ) ), 'other content keeps its core terms' );
+		self::assertSame( 0, get_term( $tag, 'post_tag' )->count, 'core term recounted' );
+		self::assertSame( 1, get_term( $shared, 'post_tag' )->count, 'shared core term recounted' );
+
+		$again = Intelligence_Wiki_Taxonomies::migrate_all();
+		self::assertSame( 0, $again['posts'], 'second run is a no-op' );
+		self::assertCount( 2, wp_get_object_terms( $this->post_id, 'wiki_tag' ) );
+
+		$terms = Intelligence_Wiki_Helpers::normalize_terms( array( 'post_tag' => array( 'news' ) ), true );
+		self::assertSame( array( 'wiki_tag' => array( get_term_by( 'slug', 'news', 'wiki_tag' )->term_id ) ), $terms, 'legacy post_tag input resolves to wiki_tag' );
+	}
+
 	private function assert_blocked_front_end(): void {
 		$slug  = get_post_field( 'post_name', $this->post_id );
 		$paths = array(
@@ -229,7 +348,14 @@ class WikiVisibilityTest extends WP_UnitTestCase {
 		return $provider->get_object_subtypes();
 	}
 
-	/** An empty visibility leaves the option unset. */
+	/**
+	 * @return array<string,mixed>
+	 */
+	private function sitemap_taxonomies(): array {
+		return wp_sitemaps_get_server()->registry->get_provider( 'taxonomies' )->get_object_subtypes();
+	}
+
+		/** An empty visibility leaves the option unset. */
 	private function register_with_visibility( string $visibility ): void {
 		if ( '' === $visibility ) {
 			delete_option( 'intelligence_wiki_visibility' );

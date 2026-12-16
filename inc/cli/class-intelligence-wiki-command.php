@@ -44,7 +44,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *   Pass "private" to create a private/personal article.
 	 *
 	 * [--terms=<terms>]
-	 * : Terms to assign as JSON {"category":["news"]} or shorthand category:news,post_tag:x.
+	 * : Terms to assign as JSON {"wiki_category":["news"]} or shorthand wiki_category:news,wiki_tag:x.
 	 *   Values may be term slugs or IDs.
 	 *
 	 * [--terms_mode=<mode>]
@@ -69,7 +69,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     wp intelligence wiki create "Event" --parent=events --terms='{"category":["news"]}' --create_missing_terms
+	 *     wp intelligence wiki create "Event" --parent=events --terms='{"wiki_category":["news"]}' --create_missing_terms
 	 *     wp intelligence wiki create "Shared Wikis via Git" --parent=projects/architecture
 	 *     wp intelligence wiki create "WooPayments Disputes" --parent=woocommerce --file=disputes.md
 	 *     wp intelligence wiki create "Personal Note" --status=private --parent=notes --allow-unregistered-root
@@ -239,7 +239,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *   content.
 	 *
 	 * [--terms=<terms>]
-	 * : Terms to assign as JSON {"category":["news"]} or shorthand category:news,post_tag:x.
+	 * : Terms to assign as JSON {"wiki_category":["news"]} or shorthand wiki_category:news,wiki_tag:x.
 	 *   Values may be term slugs or IDs.
 	 *
 	 * [--terms_mode=<mode>]
@@ -265,7 +265,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     wp intelligence wiki update events/event --title="Event" --terms='category:news,post_tag:x' --terms_mode=merge
+	 *     wp intelligence wiki update events/event --title="Event" --terms='wiki_category:news,wiki_tag:x' --terms_mode=merge
 	 *     wp intelligence wiki update jane-requirements --file=updated.md
 	 *     wp intelligence wiki update 12 --title="Jane's Requirements (Updated)"
 	 *     wp intelligence wiki update release-notes --status=publish
@@ -679,7 +679,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 * ---
 	 *
 	 * [--terms=<terms>]
-	 * : Filter by terms as JSON {"category":["news"]} or shorthand category:news,post_tag:x.
+	 * : Filter by terms as JSON {"wiki_category":["news"]} or shorthand wiki_category:news,wiki_tag:x.
 	 *   Values may be term slugs or IDs.
 	 *
 	 * [--format=<format>]
@@ -694,7 +694,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     wp intelligence wiki list --terms='{"category":["news"]}'
+	 *     wp intelligence wiki list --terms='{"wiki_category":["news"]}'
 	 *
 	 *     # Most recent 20 articles across the whole wiki
 	 *     wp intelligence wiki list
@@ -878,7 +878,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *   narrow the search.
 	 *
 	 * [--terms=<terms>]
-	 * : Filter by terms as JSON {"category":["news"]} or shorthand category:news,post_tag:x.
+	 * : Filter by terms as JSON {"wiki_category":["news"]} or shorthand wiki_category:news,wiki_tag:x.
 	 *   Values may be term slugs or IDs.
 	 *
 	 * [--format=<format>]
@@ -892,7 +892,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     wp intelligence wiki search "event" --terms='category:news,post_tag:x'
+	 *     wp intelligence wiki search "event" --terms='wiki_category:news,wiki_tag:x'
 	 *     wp intelligence wiki search "git sync"
 	 *     wp intelligence wiki search "jane" --limit=5
 	 *     wp intelligence wiki search "release" --status=publish
@@ -1117,7 +1117,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *   the existing status alone on update unless explicitly passed.
 	 *
 	 * [--terms=<terms>]
-	 * : Terms to assign as JSON {"category":["news"]} or shorthand category:news,post_tag:x.
+	 * : Terms to assign as JSON {"wiki_category":["news"]} or shorthand wiki_category:news,wiki_tag:x.
 	 *   Values may be term slugs or IDs.
 	 *
 	 * [--terms_mode=<mode>]
@@ -1148,7 +1148,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     wp intelligence wiki upsert "Event" --parent=events --content="Details" --terms='category:news,post_tag:x' --terms_mode=merge --create_missing_terms
+	 *     wp intelligence wiki upsert "Event" --parent=events --content="Details" --terms='wiki_category:news,wiki_tag:x' --terms_mode=merge --create_missing_terms
 	 *
 	 *     # First run creates, second run with same content is no_change,
 	 *     # third run with different content updates.

@@ -326,7 +326,7 @@ class Intelligence_Wiki_Helpers {
 		$properties = array(
 			'terms' => array(
 				'type'                 => 'object',
-				'description'          => 'Registered wiki taxonomy names mapped to lists of term slugs or IDs.',
+				'description'          => 'Registered wiki taxonomy names (for example wiki_category, wiki_tag) mapped to lists of term slugs or IDs.',
 				'additionalProperties' => array(
 					'type'  => 'array',
 					'items' => array( 'type' => array( 'string', 'integer' ) ),
@@ -371,6 +371,10 @@ class Intelligence_Wiki_Helpers {
 		}
 		$result = array();
 		foreach ( $raw as $taxonomy => $values ) {
+			// Earlier versions shared core category/post_tag with the wiki; accept those names for the wiki taxonomies.
+			if ( is_string( $taxonomy ) && class_exists( 'Intelligence_Wiki_Taxonomies' ) && ! is_object_in_taxonomy( 'wiki', $taxonomy ) ) {
+				$taxonomy = Intelligence_Wiki_Taxonomies::resolve_taxonomy( $taxonomy );
+			}
 			if ( ! is_string( $taxonomy ) || ! is_object_in_taxonomy( 'wiki', $taxonomy ) ) {
 				return new \WP_Error( 'invalid_taxonomy', 'Taxonomy is not registered on wiki: ' . $taxonomy );
 			}

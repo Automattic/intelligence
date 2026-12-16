@@ -15,6 +15,10 @@
  *   single-item routes, are never a canonical or old-slug redirect target,
  *   are skipped by previous/next links, and are dropped from admin queries
  *   and the editor link search.
+ * - Wiki taxonomies (wiki_category, wiki_tag): in the private wiki their
+ *   REST routes are refused, their term archives resolve to a 404, their
+ *   terms are left out of term queries and term search, and they are
+ *   dropped from taxonomy sitemaps. Editors and the public wiki keep them.
  *
  *   php tests/access/wiki-core-lookups-read-policy-smoke.php
  *
@@ -208,6 +212,21 @@ function get_post_type_object( $_type ) {
 		'rest_base'      => 'wiki',
 	);
 }
+function get_taxonomy( $taxonomy ) {
+	$bases = array(
+		'wiki_category' => 'wiki-categories',
+		'wiki_tag'      => 'wiki-tags',
+	);
+	if ( ! isset( $bases[ $taxonomy ] ) ) {
+		return false;
+	}
+	return (object) array(
+		'name'           => $taxonomy,
+		'show_in_rest'   => true,
+		'rest_namespace' => 'wp/v2',
+		'rest_base'      => $bases[ $taxonomy ],
+	);
+}
 function get_object_taxonomies( $_type ): array {
 	return array( 'category', 'post_tag' );
 }
@@ -316,6 +335,7 @@ $root = dirname( __DIR__, 2 );
 require_once $root . '/inc/class-intelligence-capabilities.php';
 require_once $root . '/inc/class-intelligence-access-provenance.php';
 require_once $root . '/inc/wiki/class-intelligence-wiki-post-type.php';
+require_once $root . '/inc/wiki/class-intelligence-wiki-taxonomies.php';
 require_once $root . '/inc/wiki/class-intelligence-wiki-provenance.php';
 require_once $root . '/inc/wiki/class-intelligence-wiki-public-read-policy.php';
 require_once $root . '/inc/wiki/class-intelligence-wiki-private-access.php';
@@ -333,6 +353,10 @@ $GLOBALS['intel_routes'] = array(
 	'/wp/v2/posts'                                                    => new WP_REST_Posts_Controller(),
 	'/wp/v2/tags'                                                     => new WP_REST_Terms_Controller(),
 	'/wp/v2/tags/(?P<id>[\d]+)'                                       => new WP_REST_Terms_Controller(),
+	'/wp/v2/wiki-tags'                                                => new WP_REST_Terms_Controller(),
+	'/wp/v2/wiki-tags/(?P<id>[\d]+)'                                  => new WP_REST_Terms_Controller(),
+	'/wp/v2/wiki-categories'                                          => new WP_REST_Terms_Controller(),
+	'/wp/v2/wiki-categories/(?P<id>[\d]+)'                            => new WP_REST_Terms_Controller(),
 	'/wp/v2/comments'                                                 => new WP_REST_Comments_Controller(),
 	'/wp/v2/search'                                                   => new WP_REST_Search_Controller(),
 	'/wp/v2/block-renderer/(?P<name>[a-z0-9-]+/[a-z0-9-]+)'           => new WP_REST_Block_Renderer_Controller(),
@@ -467,6 +491,54 @@ intel_assert( '1=1' === $apply_clauses( array() ), 'term filtering ends with the
 unset( $GLOBALS['intel_callback'] );
 $GLOBALS['intel_is_rest'] = false;
 
+$wiki_tax_clause = "tt.taxonomy NOT IN ('wiki_category','wiki_tag')";
+$wiki_tax_routes = array( '/wp/v2/wiki-tags', '/wp/v2/wiki-tags/', '/wp/v2/WIKI-TAGS', '/wp/v2/wiki-tags/3', '/wp/v2/Wiki-Categories', '/wp/v2/wiki-categories/4/' );
+$sitemap_taxes   = array( 'category' => 1, 'post_tag' => 1, 'wiki_category' => 1, 'wiki_tag' => 1 );
+foreach ( $principals as $label => $principal ) {
+	echo "\n[private wiki, {$label}: wiki taxonomies]\n";
+	$GLOBALS['intel_user'] = $principal[0];
+	foreach ( $wiki_tax_routes as $route ) {
+		intel_assert( $principal[1] === intel_dispatch( new WP_REST_Request( 'GET', untrailingslashit( $route ) ) ), "GET {$route} is refused ({$principal[1]})" );
+	}
+	$matched = apply_filters( 'rest_dispatch_request', null, new WP_REST_Request( 'GET', '/unrelated/spelling' ), '/wp/v2/wiki-tags/(?P<id>[\d]+)', array( 'callback' => array( new WP_REST_Terms_Controller(), 'callback' ) ) );
+	intel_assert( $matched instanceof WP_Error, 'the matched wiki taxonomy route is refused whatever the request spelling' );
+
+	$tax_clauses = static fn( array $taxonomies ): string => apply_filters( 'terms_clauses', array( 'where' => '1=1' ), $taxonomies, array() )['where'];
+	intel_assert( str_contains( $tax_clauses( array( 'wiki_tag' ) ), $wiki_tax_clause ), 'wiki_tag term queries return no terms' );
+	intel_assert( str_contains( $tax_clauses( array( 'wiki_category', 'category' ) ), $wiki_tax_clause ), 'mixed term queries leave out wiki_category terms' );
+	intel_assert( str_contains( $tax_clauses( array() ), $wiki_tax_clause ), 'all-taxonomy term queries leave out wiki terms' );
+	intel_assert( ! str_contains( $tax_clauses( array( 'post_tag' ) ), 'wiki_tag' ), 'core-only term queries are not touched by the wiki taxonomy clause' );
+
+	$GLOBALS['intel_is_rest']  = true;
+	$GLOBALS['intel_callback'] = static fn(): string => apply_filters( 'terms_clauses', array( 'where' => '1=1' ), array( 'post_tag', 'wiki_tag', 'wiki_category' ), array() )['where'];
+	intel_assert( 200 === intel_dispatch( new WP_REST_Request( 'GET', '/wp/v2/search', array( 'type' => 'term', 'search' => 'acme' ) ) ) && str_contains( $GLOBALS['intel_callback_result'], $wiki_tax_clause ), 'GET /wp/v2/search?type=term leaves out wiki terms' );
+	unset( $GLOBALS['intel_callback'] );
+	$GLOBALS['intel_is_rest'] = false;
+
+	foreach ( array( 'query var' => array( 'wiki_tag' => 'acme-merger' ), 'taxonomy + term' => array( 'taxonomy' => 'wiki_category', 'term' => 'acme' ) ) as $shape => $vars ) {
+		$GLOBALS['intel_status'] = 200;
+		$GLOBALS['wp_query']     = new WP_Query( $vars );
+		$GLOBALS['wp_query']->main   = true;
+		$GLOBALS['wp_query']->is_tax = true;
+		Intelligence_Wiki_Private_Access::filter_main_query( $GLOBALS['wp_query'] );
+		intel_assert( array( 0 ) === $GLOBALS['wp_query']->get( 'post__in' ), "wiki term archive ({$shape}) loads no posts" );
+		Intelligence_Wiki_Private_Access::handle_request();
+		intel_assert( $GLOBALS['wp_query']->is_404 && 404 === $GLOBALS['intel_status'], "wiki term archive ({$shape}) resolves to a 404" );
+	}
+	$GLOBALS['intel_status'] = 200;
+
+	$GLOBALS['wp_query']                 = new WP_Query( array() );
+	$GLOBALS['wp_query']->main           = true;
+	$GLOBALS['wp_query']->is_tax         = true;
+	$GLOBALS['wp_query']->queried_object = new WP_Term( array( 'term_id' => 3, 'term_taxonomy_id' => 33, 'taxonomy' => 'wiki_tag', 'name' => 'acme', 'slug' => 'acme', 'count' => 1 ) );
+	Intelligence_Wiki_Private_Access::handle_request();
+	intel_assert( $GLOBALS['wp_query']->is_404, 'a queried wiki term resolves to a 404 even if the query vars were rewritten' );
+	$GLOBALS['intel_status'] = 200;
+
+	$kept_taxes = apply_filters( 'wp_sitemaps_taxonomies', $sitemap_taxes );
+	intel_assert( array( 'category', 'post_tag' ) === array_keys( $kept_taxes ), 'wiki taxonomies are dropped from taxonomy sitemaps' );
+}
+
 echo "\n[private wiki, editor]\n";
 $GLOBALS['intel_user'] = array( 'id' => 7, 'caps' => array( 'read', 'edit_pages', 'read_private_pages' ) );
 foreach ( array( '/wp/v2/wiki', '/wp/v2/WIKI', '/wp/v2/Wiki/123', '/wp/v2/wiki/123/revisions' ) as $route ) {
@@ -475,6 +547,16 @@ foreach ( array( '/wp/v2/wiki', '/wp/v2/WIKI', '/wp/v2/Wiki/123', '/wp/v2/wiki/1
 intel_assert( 200 === intel_dispatch( new WP_REST_Request( 'GET', '/wp/v2/tags/1' ) ), 'editor reads the wiki-only term' );
 intel_assert( '1=1' === $apply_clauses( array() ), 'editor term lists are untouched' );
 intel_assert( 1 === get_term( 1 )->count, 'editor term counts are untouched' );
+foreach ( $wiki_tax_routes as $route ) {
+	intel_assert( 200 === intel_dispatch( new WP_REST_Request( 'GET', untrailingslashit( $route ) ) ), "editor GET {$route} is served" );
+}
+intel_assert( '1=1' === apply_filters( 'terms_clauses', array( 'where' => '1=1' ), array( 'wiki_tag' ), array() )['where'], 'editor wiki term lists are untouched' );
+$GLOBALS['wp_query']         = new WP_Query( array( 'wiki_tag' => 'acme-merger' ) );
+$GLOBALS['wp_query']->main   = true;
+$GLOBALS['wp_query']->is_tax = true;
+Intelligence_Wiki_Private_Access::filter_main_query( $GLOBALS['wp_query'] );
+intel_assert( '' === $GLOBALS['wp_query']->get( 'post__in' ), 'editor wiki term archive is not emptied' );
+intel_assert( 'wiki' === $GLOBALS['wp_query']->get( 'post_type' ), 'editor wiki term archive lists wiki posts' );
 
 // ---------------------------------------------------------------------
 // Public wiki.
@@ -491,6 +573,11 @@ foreach ( array( '/wp/v2/wiki/456', '/wp/v2/WIKI/456', '/wp/v2/Wiki/456/', '/wp/
 intel_assert( 200 === intel_dispatch( new WP_REST_Request( 'GET', '/wp/v2/WIKI/123' ) ), 'mixed-case GET of a readable page is served' );
 intel_assert( 401 === intel_dispatch( new WP_REST_Request( 'GET', '/wp/v2/tags', array( 'post' => 456 ) ) ), 'GET /wp/v2/tags?post=<restricted id> is refused' );
 intel_assert( '1=1' === $apply_clauses( array() ), 'public wiki term lists are untouched' );
+foreach ( $wiki_tax_routes as $route ) {
+	intel_assert( 200 === intel_dispatch( new WP_REST_Request( 'GET', untrailingslashit( $route ) ) ), "public wiki GET {$route} is served" );
+}
+intel_assert( '1=1' === apply_filters( 'terms_clauses', array( 'where' => '1=1' ), array( 'wiki_tag' ), array() )['where'], 'public wiki term lists keep wiki terms' );
+intel_assert( $sitemap_taxes === apply_filters( 'wp_sitemaps_taxonomies', $sitemap_taxes ), 'public wiki keeps wiki taxonomies in sitemaps' );
 
 $GLOBALS['intel_query_vars'] = array( 'p' => 456 );
 intel_assert( false === apply_filters( 'redirect_canonical', 'https://example.test/wiki/acme-incident/', 'https://example.test/?p=456' ), '?p=<restricted id> issues no redirect' );
