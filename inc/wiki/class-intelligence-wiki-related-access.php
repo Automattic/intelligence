@@ -27,6 +27,9 @@
  *   Requests for the ancestor-path URL redirect to the query-string form, so
  *   links shared earlier keep working and a correct ancestor slug answers
  *   the same way as a wrong one.
+ * - Gallery and playlist shortcodes (and their media-modal previews) leave
+ *   out attachments of unreadable wiki posts, including when they name
+ *   attachment IDs directly.
  * - The editor's find-posts dialog leaves out unreadable wiki posts.
  * - While the private wiki is closed to the principal, user queries do not
  *   count wiki posts as published posts (`has_published_posts`, REST user
@@ -71,6 +74,7 @@ class Intelligence_Wiki_Related_Access {
 	public static function register(): void {
 		add_filter( 'map_meta_cap', array( __CLASS__, 'filter_map_meta_cap' ), 10, 4 );
 		add_filter( 'the_posts', array( __CLASS__, 'filter_related_posts' ), 11, 2 );
+		add_action( 'pre_get_posts', array( __CLASS__, 'filter_attachment_query' ), 1 );
 		add_filter( 'is_post_embeddable', array( __CLASS__, 'filter_embeddable' ), 11, 2 );
 		add_filter( 'redirect_canonical', array( __CLASS__, 'filter_redirect_canonical' ), 11, 2 );
 		add_filter( 'attachment_link', array( __CLASS__, 'filter_attachment_link' ), 10, 2 );
@@ -90,7 +94,7 @@ class Intelligence_Wiki_Related_Access {
 	 * Whether the policy is bypassed for the current execution context.
 	 */
 	private static function is_trusted_context(): bool {
-		return ( defined( 'WP_CLI' ) && WP_CLI ) || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() );
+		return Intelligence_Wiki_Private_Access::is_trusted_context();
 	}
 
 	/**
@@ -250,6 +254,109 @@ class Intelligence_Wiki_Related_Access {
 		}
 
 		return $kept;
+	}
+
+	/**
+	 * Scope attachment queries to attachments the current principal may read.
+	 *
+	 * Runs on `pre_get_posts`, which fires even for queries that suppress
+	 * filters (`get_posts()`, `get_children()`), as the gallery and playlist
+	 * shortcodes and their media-modal previews do:
+	 *
+	 * - a query for the children of an unreadable wiki post returns nothing;
+	 * - unreadable wiki parents are dropped from `post_parent__in`;
+	 * - explicit IDs (`include`, `ids`, `post__in`) lose attachments of
+	 *   unreadable wiki posts;
+	 * - other attachment queries that skip `the_posts` exclude them by ID.
+	 *
+	 * Viewers who can edit an attachment (or its wiki parent) keep it.
+	 *
+	 * @param mixed $query WP_Query.
+	 */
+	public static function filter_attachment_query( $query ): void {
+		if ( ! $query instanceof WP_Query || self::is_trusted_context() ) {
+			return;
+		}
+
+		$post_type = $query->get( 'post_type' );
+		if ( 'any' !== $post_type && ! in_array( 'attachment', (array) $post_type, true ) ) {
+			return;
+		}
+
+		$parent = $query->get( 'post_parent' );
+		if ( is_numeric( $parent ) && (int) $parent > 0 && self::is_hidden_parent( (int) $parent ) ) {
+			$query->set( 'post__in', array( 0 ) );
+			return;
+		}
+
+		$parents = array_filter( array_map( 'intval', (array) $query->get( 'post_parent__in' ) ) );
+		if ( ! empty( $parents ) ) {
+			$readable = array_values( array_filter( $parents, static fn( int $id ): bool => ! self::is_hidden_parent( $id ) ) );
+			if ( empty( $readable ) ) {
+				$query->set( 'post__in', array( 0 ) );
+				return;
+			}
+			if ( count( $readable ) !== count( $parents ) ) {
+				$query->set( 'post_parent__in', $readable );
+			}
+		}
+
+		$post_in = array_filter( array_map( 'intval', (array) $query->get( 'post__in' ) ) );
+		if ( ! empty( $post_in ) ) {
+			$kept = array_values( array_filter( $post_in, static fn( int $id ): bool => ! self::is_hidden_attachment( $id ) ) );
+			if ( count( $kept ) !== count( $post_in ) ) {
+				$query->set( 'post__in', empty( $kept ) ? array( 0 ) : $kept );
+			}
+			return;
+		}
+
+		if ( ! $query->get( 'suppress_filters' ) ) {
+			// filter_related_posts() handles queries that run the_posts.
+			return;
+		}
+
+		$hidden = self::hidden_attachment_ids();
+		if ( ! empty( $hidden ) ) {
+			$existing = array_filter( array_map( 'intval', (array) $query->get( 'post__not_in' ) ) );
+			$query->set( 'post__not_in', array_values( array_unique( array_merge( $existing, $hidden ) ) ) );
+		}
+	}
+
+	/**
+	 * Whether a post named as an attachment parent is a wiki post the current
+	 * principal may neither read nor edit.
+	 *
+	 * @param int $post_id Parent post ID.
+	 */
+	private static function is_hidden_parent( int $post_id ): bool {
+		$post = get_post( $post_id );
+		if ( ! $post instanceof WP_Post || Intelligence_Wiki_Post_Type::POST_TYPE !== $post->post_type || self::can_read_wiki_post( $post ) ) {
+			return false;
+		}
+
+		return ! current_user_can( 'edit_post', $post_id );
+	}
+
+	/**
+	 * IDs of attachments hidden from the current principal by their wiki parent.
+	 *
+	 * @return int[]
+	 */
+	private static function hidden_attachment_ids(): array {
+		global $wpdb;
+
+		$subquery = self::hidden_post_ids_subquery();
+		if ( '' === $subquery || ! $wpdb instanceof wpdb ) {
+			return array();
+		}
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Subquery built from table names, a sanitized post type, and integer IDs.
+		$ids = array_map( 'intval', (array) $wpdb->get_col( "SELECT ha.ID FROM {$wpdb->posts} ha WHERE ha.post_type = 'attachment' AND ha.post_parent IN ( {$subquery} )" ) );
+		if ( empty( $ids ) || ! current_user_can( 'edit_posts' ) ) {
+			return $ids;
+		}
+
+		return array_values( array_filter( $ids, static fn( int $id ): bool => ! current_user_can( 'edit_post', $id ) ) );
 	}
 
 	/**

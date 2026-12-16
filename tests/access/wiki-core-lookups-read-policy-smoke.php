@@ -478,16 +478,20 @@ Intelligence_Wiki_Private_Access::handle_request();
 intel_assert( ! $GLOBALS['wp_query']->is_404 && 200 === $GLOBALS['intel_status'], 'archive of a shared term renders normally' );
 
 $GLOBALS['intel_is_admin'] = true;
-intel_assert( '1=1' === $apply_clauses( array() ), 'admin term queries (term writes, duplicate checks) are untouched' );
+intel_assert( str_contains( $apply_clauses( array() ), 'NOT IN (11)' ), 'admin term lists (tag cloud, tag search) leave out the wiki-only term' );
+intel_assert( '1=1' === $apply_clauses( array( 'get' => 'all', 'number' => 1 ) ), 'admin term lookups behind term writes (term_exists, get_term_by) are untouched' );
+intel_assert( '1=1' === $apply_clauses( array( 'get' => 'all', 'fields' => 'id=>parent' ) ), 'the cached term hierarchy is built from every term' );
 $GLOBALS['intel_is_admin'] = false;
+intel_assert( '1=1' === $apply_clauses( array( 'fields' => 'id=>parent' ) ), 'front-end term hierarchy lookups are untouched' );
 $GLOBALS['intel_is_rest']  = true;
-intel_assert( '1=1' === $apply_clauses( array() ), 'term queries outside core term REST routes are untouched' );
+intel_assert( str_contains( $apply_clauses( array() ), 'NOT IN (11)' ), 'term queries in other REST callbacks (block renderer, rendered content) leave out the wiki-only term' );
+intel_assert( '1=1' === $apply_clauses( array( 'get' => 'all', 'number' => 1 ) ), 'REST term lookups behind term writes are untouched' );
 $GLOBALS['intel_callback'] = static fn(): string => apply_filters( 'terms_clauses', array( 'where' => '1=1' ), array( 'post_tag' ), array() )['where'];
 intel_assert( 200 === intel_dispatch( new WP_REST_Request( 'GET', '/wp/v2/tags', array( 'search' => 'acme' ) ) ) && str_contains( $GLOBALS['intel_callback_result'], 'NOT IN (11)' ), 'GET /wp/v2/tags?search= leaves out the wiki-only term' );
 intel_assert( 200 === intel_dispatch( new WP_REST_Request( 'GET', '/wp/v2/search', array( 'type' => 'term', 'search' => 'acme' ) ) ) && str_contains( $GLOBALS['intel_callback_result'], 'NOT IN (11)' ), 'GET /wp/v2/search?type=term leaves out the wiki-only term' );
 intel_dispatch( new WP_REST_Request( 'POST', '/wp/v2/tags', array( 'name' => 'acme-merger' ) ) );
 intel_assert( '1=1' === $GLOBALS['intel_callback_result'], 'term writes over REST keep seeing every term' );
-intel_assert( '1=1' === $apply_clauses( array() ), 'term filtering ends with the term REST callback' );
+intel_assert( str_contains( $apply_clauses( array() ), 'NOT IN (11)' ), 'term filtering resumes after the term REST write callback' );
 unset( $GLOBALS['intel_callback'] );
 $GLOBALS['intel_is_rest'] = false;
 
@@ -512,8 +516,20 @@ foreach ( $principals as $label => $principal ) {
 	$GLOBALS['intel_is_rest']  = true;
 	$GLOBALS['intel_callback'] = static fn(): string => apply_filters( 'terms_clauses', array( 'where' => '1=1' ), array( 'post_tag', 'wiki_tag', 'wiki_category' ), array() )['where'];
 	intel_assert( 200 === intel_dispatch( new WP_REST_Request( 'GET', '/wp/v2/search', array( 'type' => 'term', 'search' => 'acme' ) ) ) && str_contains( $GLOBALS['intel_callback_result'], $wiki_tax_clause ), 'GET /wp/v2/search?type=term leaves out wiki terms' );
+	$GLOBALS['intel_callback'] = static fn(): string => apply_filters( 'terms_clauses', array( 'where' => '1=1' ), array( 'wiki_tag' ), array( 'hide_empty' => true ) )['where'];
+	foreach ( array( 'core/tag-cloud', 'core/categories' ) as $block ) {
+		foreach ( array( 'GET', 'POST' ) as $method ) {
+			intel_assert( 200 === intel_dispatch( new WP_REST_Request( $method, '/wp/v2/block-renderer/' . $block, array( 'attributes' => array( 'taxonomy' => 'wiki_tag' ) ) ) ) && str_contains( $GLOBALS['intel_callback_result'], $wiki_tax_clause ), "{$method} block-renderer/{$block} lists no wiki terms" );
+		}
+	}
+	$GLOBALS['intel_callback'] = static fn(): string => apply_filters( 'terms_clauses', array( 'where' => '1=1' ), array( 'wiki_category' ), array( 'hierarchical' => true ) )['where'];
+	intel_assert( 200 === intel_dispatch( new WP_REST_Request( 'POST', '/wp/v2/posts', array( 'content' => '<!-- wp:categories {"taxonomy":"wiki_category"} /-->' ) ) ) && str_contains( $GLOBALS['intel_callback_result'], $wiki_tax_clause ), 'blocks rendered in a REST post response list no wiki terms' );
 	unset( $GLOBALS['intel_callback'] );
 	$GLOBALS['intel_is_rest'] = false;
+
+	$GLOBALS['intel_is_admin'] = true;
+	intel_assert( str_contains( $tax_clauses( array( 'wiki_tag' ) ), $wiki_tax_clause ), 'admin tag cloud and tag search list no wiki terms' );
+	$GLOBALS['intel_is_admin'] = false;
 
 	foreach ( array( 'query var' => array( 'wiki_tag' => 'acme-merger' ), 'taxonomy + term' => array( 'taxonomy' => 'wiki_category', 'term' => 'acme' ) ) as $shape => $vars ) {
 		$GLOBALS['intel_status'] = 200;

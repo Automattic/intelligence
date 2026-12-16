@@ -11,6 +11,9 @@
  * - Main front-end queries that target the wiki post type (singular,
  *   archive, feed, embed, `?p=&post_type=wiki`, `?wiki=slug`) return no rows
  *   and resolve to a 404.
+ * - Every other post query (Query Loop blocks, widgets, `get_posts()`) gets
+ *   no wiki rows, and pages that render wiki posts for authorized viewers
+ *   are kept out of shared page caches.
  * - Core REST routes for the post type (`/wp/v2/wiki` and its sub-routes)
  *   refuse the request. The decision follows the route core actually
  *   dispatched to, so route spelling (letter case, trailing slashes,
@@ -20,7 +23,9 @@
  * - The wiki taxonomies (wiki_category, wiki_tag; see
  *   Intelligence_Wiki_Taxonomies) follow the same gate: their REST routes are
  *   refused, their term archives resolve to a 404, their terms are left out
- *   of term queries and term search, and they are dropped from sitemaps.
+ *   of term queries on every read surface (term search, tag clouds and term
+ *   lists, including blocks rendered over REST), and they are dropped from
+ *   sitemaps.
  * - As defense in depth for sites whose wiki posts still carry core terms
  *   (before the term migration finishes, or when a filter re-adds a shared
  *   taxonomy), terms of shared taxonomies (category, post_tag) that only wiki
@@ -35,8 +40,9 @@
  * Intelligence_Wiki_Public_Read_Policy::can_read_wiki_post_sources()) are
  * dropped from front-end, admin, and REST queries (singular views resolve to a
  * 404), refused on `/wp/v2/wiki/<id>`, not oEmbed-able, never the target of a
- * canonical or old-slug redirect, skipped by previous/next post links and the
- * editor link search, and their terms are not listable via `?post=<id>`.
+ * canonical, 404-guess, or old-slug redirect, skipped by previous/next post
+ * links and the editor link search, and their terms are not listable via
+ * `?post=<id>`.
  *
  * @package Intelligence
  * @since 1.0.0
@@ -57,11 +63,11 @@ class Intelligence_Wiki_Private_Access {
 	public const BLOCKED_QUERY_VAR = 'intelligence_private_wiki_blocked';
 
 	/**
-	 * Depth of core term REST callbacks currently running (embeds nest).
+	 * Depth of core term REST write callbacks currently running.
 	 *
 	 * @var int
 	 */
-	private static int $term_rest_depth = 0;
+	private static int $term_write_depth = 0;
 
 	/**
 	 * Request-local term statistics for wiki taxonomies, keyed by term_taxonomy_id.
@@ -83,6 +89,7 @@ class Intelligence_Wiki_Private_Access {
 	 */
 	public static function register(): void {
 		add_action( 'pre_get_posts', array( __CLASS__, 'filter_main_query' ), 1 );
+		add_action( 'pre_get_posts', array( __CLASS__, 'filter_secondary_query' ), 1 );
 		add_filter( 'the_posts', array( __CLASS__, 'filter_restricted_posts' ), 10, 2 );
 		add_action( 'wp', array( __CLASS__, 'handle_request' ), 1 );
 		add_filter( 'rest_pre_dispatch', array( __CLASS__, 'filter_rest_dispatch' ), 10, 3 );
@@ -93,6 +100,7 @@ class Intelligence_Wiki_Private_Access {
 		add_filter( 'wp_sitemaps_post_types', array( __CLASS__, 'filter_sitemap_post_types' ) );
 		add_filter( 'wp_sitemaps_taxonomies', array( __CLASS__, 'filter_sitemap_taxonomies' ) );
 		add_filter( 'redirect_canonical', array( __CLASS__, 'filter_redirect_canonical' ), 10, 2 );
+		add_filter( 'pre_redirect_guess_404_permalink', array( __CLASS__, 'filter_redirect_guess_404_permalink' ) );
 		add_filter( 'old_slug_redirect_post_id', array( __CLASS__, 'filter_old_slug_redirect_post_id' ) );
 		add_filter( 'get_previous_post_where', array( __CLASS__, 'filter_adjacent_post_where' ), 10, 5 );
 		add_filter( 'get_next_post_where', array( __CLASS__, 'filter_adjacent_post_where' ), 10, 5 );
@@ -105,9 +113,27 @@ class Intelligence_Wiki_Private_Access {
 	 * Reset request-local caches.
 	 */
 	public static function reset_cache(): void {
-		self::$term_stats      = null;
-		self::$hidden_post_ids = array();
-		self::$term_rest_depth = 0;
+		self::$term_stats       = null;
+		self::$hidden_post_ids  = array();
+		self::$term_write_depth = 0;
+	}
+
+	/**
+	 * Whether the read policy stands down for the current execution context:
+	 * WP-CLI, cron, and Action Scheduler queue runs act as the system.
+	 */
+	public static function is_trusted_context(): bool {
+		return ( defined( 'WP_CLI' ) && WP_CLI )
+			|| ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() )
+			|| ( function_exists( 'doing_action' ) && doing_action( 'action_scheduler_run_queue' ) );
+	}
+
+	/**
+	 * Whether every wiki post is withheld from the current principal: the
+	 * private wiki is closed to them and no filter grants public wiki data.
+	 */
+	public static function withholds_all_wiki_posts(): bool {
+		return self::should_block() && ! Intelligence_Wiki_Public_Read_Policy::can_read_public_wiki_data();
 	}
 
 	/**
@@ -170,16 +196,17 @@ class Intelligence_Wiki_Private_Access {
 	 * Drop wiki posts the current principal may not view from front-end, admin,
 	 * and REST queries. A singular main query left empty resolves to a 404.
 	 *
-	 * In REST requests, principals who cannot view the private wiki receive no
-	 * wiki posts at all, so a REST route that reaches a wiki query without
-	 * passing the dispatch gate still fails closed.
+	 * Principals who cannot view the private wiki receive no wiki posts at all
+	 * from any query (main or secondary, such as a Query Loop block or a
+	 * widget), so a surface that reaches a wiki query without passing a route
+	 * gate still fails closed.
 	 *
 	 * @param mixed    $posts Queried posts.
 	 * @param WP_Query $query Query.
 	 * @return mixed
 	 */
 	public static function filter_restricted_posts( $posts, $query = null ) {
-		if ( ! is_array( $posts ) || empty( $posts ) || ( defined( 'WP_CLI' ) && WP_CLI ) || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
+		if ( ! is_array( $posts ) || empty( $posts ) || self::is_trusted_context() ) {
 			return $posts;
 		}
 
@@ -196,17 +223,25 @@ class Intelligence_Wiki_Private_Access {
 			update_meta_cache( 'post', $wiki_ids );
 		}
 
-		$drop_wiki = self::is_rest_request() && self::should_block() && ! Intelligence_Wiki_Public_Read_Policy::can_read_public_wiki_data();
+		$drop_wiki = self::withholds_all_wiki_posts();
 
-		$kept    = array();
-		$dropped = 0;
+		$kept      = array();
+		$dropped   = 0;
+		$kept_wiki = array();
 		foreach ( $posts as $post ) {
 			$is_wiki = $post instanceof WP_Post && Intelligence_Wiki_Post_Type::POST_TYPE === $post->post_type;
 			if ( ( $drop_wiki && $is_wiki ) || ! self::can_view_post( $post ) ) {
 				++$dropped;
 				continue;
 			}
+			if ( $is_wiki ) {
+				$kept_wiki[] = (int) $post->ID;
+			}
 			$kept[] = $post;
+		}
+
+		if ( ! empty( $kept_wiki ) && self::delivers_non_public_wiki( $kept_wiki ) ) {
+			self::mark_response_uncacheable();
 		}
 
 		if ( 0 === $dropped ) {
@@ -299,6 +334,120 @@ class Intelligence_Wiki_Private_Access {
 	}
 
 	/**
+	 * Apply the wiki read policy to every non-main query that lists wiki posts
+	 * (Query Loop blocks, widgets, `get_posts()` with filters suppressed).
+	 *
+	 * `pre_get_posts` fires even when `suppress_filters` is set, so this runs
+	 * for queries that skip `the_posts`. Principals the private wiki is closed
+	 * to get no wiki rows; others lose the pages whose sources they may not
+	 * read. Trusted contexts (CLI, cron, queue runs) are untouched.
+	 *
+	 * @param mixed $query Query (WP_Query).
+	 */
+	public static function filter_secondary_query( $query ): void {
+		if ( ! $query instanceof WP_Query || $query->is_main_query() || self::is_trusted_context() ) {
+			return;
+		}
+
+		$post_type     = $query->get( 'post_type' );
+		$names_wiki    = in_array( Intelligence_Wiki_Post_Type::POST_TYPE, (array) $post_type, true );
+		$targets_wiki  = $names_wiki || ( '' === $post_type && self::query_targets_wiki( $query ) );
+		$may_list_wiki = $targets_wiki || 'any' === $post_type;
+		if ( ! $may_list_wiki ) {
+			return;
+		}
+
+		/**
+		 * Filters whether the wiki read policy scopes a non-main post query.
+		 *
+		 * @param bool     $applies Whether the policy applies. Default true.
+		 * @param WP_Query $query   Query being prepared.
+		 */
+		if ( function_exists( 'apply_filters' ) && ! apply_filters( 'intelligence_wiki_query_read_policy_applies', true, $query ) ) {
+			return;
+		}
+
+		if ( self::withholds_all_wiki_posts() ) {
+			if ( ! $targets_wiki ) {
+				// `any`: the_posts drops wiki rows for filtered queries; exclude the type for the rest.
+				$searchable = function_exists( 'get_post_types' ) ? (array) get_post_types( array( 'exclude_from_search' => false ) ) : array();
+				if ( in_array( Intelligence_Wiki_Post_Type::POST_TYPE, $searchable, true ) ) {
+					$query->set( 'post_type', array_values( array_diff( array_values( $searchable ), array( Intelligence_Wiki_Post_Type::POST_TYPE ) ) ) );
+				}
+				return;
+			}
+
+			$remaining = $names_wiki ? array_values( array_diff( (array) $post_type, array( Intelligence_Wiki_Post_Type::POST_TYPE ) ) ) : array();
+			if ( empty( $remaining ) ) {
+				$query->set( 'post__in', array( 0 ) );
+				return;
+			}
+			$query->set( 'post_type', $remaining );
+			return;
+		}
+
+		$hidden = self::hidden_wiki_post_ids();
+		if ( empty( $hidden ) ) {
+			return;
+		}
+
+		$post_in = array_filter( array_map( 'intval', (array) $query->get( 'post__in' ) ) );
+		if ( ! empty( $post_in ) ) {
+			$kept = array_values( array_diff( $post_in, $hidden ) );
+			if ( count( $kept ) !== count( $post_in ) ) {
+				$query->set( 'post__in', empty( $kept ) ? array( 0 ) : $kept );
+			}
+			return;
+		}
+
+		$existing = array_filter( array_map( 'intval', (array) $query->get( 'post__not_in' ) ) );
+		$query->set( 'post__not_in', array_values( array_unique( array_merge( $existing, $hidden ) ) ) );
+	}
+
+	/**
+	 * Whether delivering these wiki posts would put content anonymous visitors
+	 * may not see into a front-end response: any wiki post while the wiki is
+	 * private, or a page citing restricted sources while it is public.
+	 *
+	 * @param int[] $post_ids Wiki post IDs being delivered.
+	 */
+	private static function delivers_non_public_wiki( array $post_ids ): bool {
+		if ( is_admin() ) {
+			return false;
+		}
+		if ( Intelligence_Wiki_Public_Read_Policy::is_private_wiki() ) {
+			return true;
+		}
+		if ( ! class_exists( 'Intelligence_Wiki_Provenance' ) || ! class_exists( 'Intelligence_Access_Provenance' ) ) {
+			return false;
+		}
+
+		foreach ( $post_ids as $post_id ) {
+			foreach ( Intelligence_Wiki_Provenance::get_sources( (int) $post_id ) as $record ) {
+				if ( Intelligence_Access_Provenance::is_restricted_visibility( $record['source_visibility'] ?? $record['visibility'] ?? '' ) ) {
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Keep the current response out of shared page caches, so a page rendered
+	 * for an authorized viewer (including a preview) is never stored and served
+	 * to other visitors.
+	 */
+	public static function mark_response_uncacheable(): void {
+		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
+			define( 'DONOTCACHEPAGE', true );
+		}
+		if ( function_exists( 'nocache_headers' ) && ! headers_sent() ) {
+			nocache_headers();
+		}
+	}
+
+	/**
 	 * Resolve blocked requests to a 404 and harden authorized private views.
 	 *
 	 * Runs on `wp` (after WP::handle_404, before template_redirect) so the
@@ -332,7 +481,7 @@ class Intelligence_Wiki_Private_Access {
 			return;
 		}
 
-		nocache_headers();
+		self::mark_response_uncacheable();
 		add_filter( 'wp_robots', 'wp_robots_no_robots' );
 	}
 
@@ -562,9 +711,9 @@ class Intelligence_Wiki_Private_Access {
 	}
 
 	/**
-	 * Track entry into core term REST callbacks (terms routes and the search
-	 * endpoint's term results) so term filtering applies to their reads. Term
-	 * writes are left alone so duplicate checks keep seeing every term.
+	 * Track entry into core term REST write callbacks, so the duplicate checks
+	 * of term writes keep seeing every term. Every other REST callback
+	 * (including term reads, search, and block rendering) is filtered.
 	 *
 	 * @param mixed $response Response so far.
 	 * @param mixed $handler  Matched handler.
@@ -572,15 +721,15 @@ class Intelligence_Wiki_Private_Access {
 	 * @return mixed
 	 */
 	public static function enter_rest_callbacks( $response, $handler = array(), $request = null ) {
-		if ( self::handler_is_terms_controller( $handler ) && self::is_read_method( $request ) ) {
-			++self::$term_rest_depth;
+		if ( self::handler_is_terms_controller( $handler ) && ! self::is_read_method( $request ) ) {
+			++self::$term_write_depth;
 		}
 
 		return $response;
 	}
 
 	/**
-	 * Track exit from core term REST callbacks.
+	 * Track exit from core term REST write callbacks.
 	 *
 	 * @param mixed $response Response.
 	 * @param mixed $handler  Matched handler.
@@ -588,23 +737,22 @@ class Intelligence_Wiki_Private_Access {
 	 * @return mixed
 	 */
 	public static function leave_rest_callbacks( $response, $handler = array(), $request = null ) {
-		if ( self::handler_is_terms_controller( $handler ) && self::is_read_method( $request ) && self::$term_rest_depth > 0 ) {
-			--self::$term_rest_depth;
+		if ( self::handler_is_terms_controller( $handler ) && ! self::is_read_method( $request ) && self::$term_write_depth > 0 ) {
+			--self::$term_write_depth;
 		}
 
 		return $response;
 	}
 
 	/**
-	 * Whether a REST handler belongs to a core controller that lists terms.
+	 * Whether a REST handler belongs to the core terms controller.
 	 *
 	 * @param mixed $handler Matched handler.
 	 */
 	private static function handler_is_terms_controller( $handler ): bool {
 		$controller = is_array( $handler ) && isset( $handler['callback'] ) && is_array( $handler['callback'] ) ? ( $handler['callback'][0] ?? null ) : null;
 
-		return $controller instanceof WP_REST_Terms_Controller
-			|| ( class_exists( 'WP_REST_Search_Controller' ) && $controller instanceof WP_REST_Search_Controller );
+		return $controller instanceof WP_REST_Terms_Controller;
 	}
 
 	/**
@@ -642,6 +790,94 @@ class Intelligence_Wiki_Private_Access {
 		}
 
 		return $redirect_url;
+	}
+
+	/**
+	 * Guess the 404 redirect target the way core does, leaving out wiki posts
+	 * hidden from the current principal.
+	 *
+	 * Core's guess (redirect_guess_404_permalink()) is a direct `post_name LIKE`
+	 * lookup over viewable post types that no query filter sees, so a hidden
+	 * page would otherwise become the `Location` of a 404 redirect. When no
+	 * wiki post is hidden, or the wiki is not a guess candidate, core runs its
+	 * own guess unchanged.
+	 *
+	 * @param mixed $pre Short-circuit value from earlier filters.
+	 * @return mixed Null to let core guess, false for no redirect, or a URL.
+	 */
+	public static function filter_redirect_guess_404_permalink( $pre ) {
+		global $wpdb;
+
+		if ( null !== $pre || self::is_trusted_context() || ! $wpdb instanceof wpdb ) {
+			return $pre;
+		}
+
+		$name = (string) get_query_var( 'name' );
+		if ( '' === $name ) {
+			return $pre;
+		}
+
+		$post_types = array_filter( get_post_types( array( 'exclude_from_search' => false ) ), 'is_post_type_viewable' );
+		if ( ! in_array( Intelligence_Wiki_Post_Type::POST_TYPE, $post_types, true ) ) {
+			return $pre;
+		}
+
+		$exclude_wiki = self::should_block();
+		$hidden       = $exclude_wiki ? array() : self::hidden_wiki_post_ids();
+		if ( ! $exclude_wiki && empty( $hidden ) ) {
+			return $pre;
+		}
+		if ( $exclude_wiki ) {
+			$post_types = array_diff( $post_types, array( Intelligence_Wiki_Post_Type::POST_TYPE ) );
+		}
+
+		$statuses = array_filter( get_post_stati(), 'is_post_status_viewable' );
+
+		/** This filter is documented in wp-includes/canonical.php */
+		if ( apply_filters( 'strict_redirect_guess_404_permalink', false ) ) {
+			$where = $wpdb->prepare( 'post_name = %s', $name );
+		} else {
+			$where = $wpdb->prepare( 'post_name LIKE %s', $wpdb->esc_like( $name ) . '%' );
+		}
+
+		$requested_type = get_query_var( 'post_type' );
+		if ( $requested_type ) {
+			$post_types = array_intersect( (array) $requested_type, $post_types );
+		}
+		if ( empty( $post_types ) ) {
+			return false;
+		}
+		$where .= " AND post_type IN ('" . implode( "', '", array_map( 'sanitize_key', array_values( $post_types ) ) ) . "')";
+
+		if ( get_query_var( 'year' ) ) {
+			$where .= $wpdb->prepare( ' AND YEAR(post_date) = %d', get_query_var( 'year' ) );
+		}
+		if ( get_query_var( 'monthnum' ) ) {
+			$where .= $wpdb->prepare( ' AND MONTH(post_date) = %d', get_query_var( 'monthnum' ) );
+		}
+		if ( get_query_var( 'day' ) ) {
+			$where .= $wpdb->prepare( ' AND DAYOFMONTH(post_date) = %d', get_query_var( 'day' ) );
+		}
+		if ( ! empty( $hidden ) ) {
+			$where .= ' AND ID NOT IN (' . implode( ',', array_map( 'intval', $hidden ) ) . ')';
+		}
+
+		$where .= " AND post_status IN ('" . implode( "', '", array_map( 'sanitize_key', array_values( $statuses ) ) ) . "')";
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Mirrors core's guess; every value is prepared, a sanitized key, or an integer.
+		$post_id = (int) $wpdb->get_var( "SELECT ID FROM {$wpdb->posts} WHERE {$where}" );
+		if ( $post_id <= 0 || self::is_hidden_wiki_post( $post_id ) ) {
+			return false;
+		}
+
+		if ( get_query_var( 'feed' ) ) {
+			return get_post_comments_feed_link( $post_id, get_query_var( 'feed' ) );
+		}
+		if ( get_query_var( 'page' ) > 1 ) {
+			return trailingslashit( (string) get_permalink( $post_id ) ) . user_trailingslashit( get_query_var( 'page' ), 'single_paged' );
+		}
+
+		return get_permalink( $post_id );
 	}
 
 	/**
@@ -749,23 +985,49 @@ class Intelligence_Wiki_Private_Access {
 	/**
 	 * Whether wiki term filtering applies to the current request.
 	 *
-	 * Applies to principals who cannot view the private wiki on front-end read
-	 * surfaces (term archives, widgets, taxonomy sitemaps) and inside core term
-	 * REST routes. Admin, cron, CLI, and other REST routes are left alone so
-	 * term writes (duplicate checks in wp_insert_term()) keep seeing every term.
+	 * Applies to principals who cannot view the private wiki on every read
+	 * surface: front-end term archives, widgets and taxonomy sitemaps, blocks
+	 * rendered over REST (block renderer, `content.rendered`), core term REST
+	 * routes, and admin term lists (tag cloud, tag search). Cron, CLI, queue
+	 * runs, and core term REST writes are left alone so term writes keep
+	 * seeing every term; see is_internal_term_lookup() for the lookups term
+	 * writes rely on elsewhere.
 	 */
 	private static function term_filter_active(): bool {
-		if ( ( defined( 'WP_CLI' ) && WP_CLI ) || is_admin() || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
+		if ( self::is_trusted_context() || self::$term_write_depth > 0 ) {
 			return false;
 		}
 		if ( class_exists( 'Intelligence_Wiki_Taxonomies' ) && Intelligence_Wiki_Taxonomies::is_migrating() ) {
 			return false;
 		}
-		if ( self::is_rest_request() && self::$term_rest_depth < 1 ) {
+		if ( ! self::should_block() ) {
 			return false;
 		}
 
-		return self::should_block();
+		/**
+		 * Filters whether wiki terms are left out of term queries for the
+		 * current principal (who cannot view the private wiki).
+		 *
+		 * @param bool $active Whether term filtering applies. Default true.
+		 */
+		return ! function_exists( 'apply_filters' ) || (bool) apply_filters( 'intelligence_wiki_term_filter_active', true );
+	}
+
+	/**
+	 * Whether a term query is an internal lookup that term writes rely on:
+	 * the cached term hierarchy (`fields => id=>parent`, stored in an option),
+	 * and, in admin and REST requests, the `get => all` lookups behind
+	 * term_exists() and get_term_by() that wp_set_object_terms() and
+	 * wp_insert_term() use to reuse existing terms instead of duplicating them.
+	 *
+	 * @param array $args Term query args.
+	 */
+	private static function is_internal_term_lookup( array $args ): bool {
+		if ( 'id=>parent' === ( $args['fields'] ?? '' ) ) {
+			return true;
+		}
+
+		return 'all' === ( $args['get'] ?? '' ) && ( is_admin() || self::is_rest_request() );
 	}
 
 	/**
@@ -891,7 +1153,7 @@ class Intelligence_Wiki_Private_Access {
 	 * @return mixed
 	 */
 	public static function filter_terms_clauses( $clauses, $taxonomies = array(), $args = array() ) {
-		if ( ! is_array( $clauses ) || ! isset( $clauses['where'] ) || ! self::term_filter_active() ) {
+		if ( ! is_array( $clauses ) || ! isset( $clauses['where'] ) || self::is_internal_term_lookup( (array) $args ) || ! self::term_filter_active() ) {
 			return $clauses;
 		}
 
