@@ -4,7 +4,8 @@
  * the same content allowlist.
  *
  * Covers:
- *   - `Intelligence_Wiki_Content_Backfill` dry run, batching with a resumable
+ *   - `Intelligence_Wiki_Content_Backfill` over content, titles, and
+ *     excerpts: dry run, batching with a resumable
  *     cursor, idempotency, revisions of wiki pages, untouched non-wiki rows,
  *     `post_modified` left as-is, compare-and-set writes, and the
  *     version-gated background schedule;
@@ -58,6 +59,7 @@ class WP_Post {
 	public string $post_status   = 'publish';
 	public int $post_parent      = 0;
 	public string $post_content  = '';
+	public string $post_excerpt  = '';
 	public string $post_modified = '2020-01-01 00:00:00';
 
 	public function __construct( array $data ) {
@@ -100,7 +102,7 @@ function wp_slash( $value ) {
 	return is_string( $value ) ? addslashes( $value ) : $value;
 }
 function wp_strip_all_tags( $text ): string {
-	return strip_tags( (string) $text );
+	return trim( strip_tags( (string) $text ) );
 }
 function get_post( $id = null ) {
 	return null === $id ? ( $GLOBALS['__cbf_rest_post'] ?? null ) : ( $GLOBALS['wpdb']->rows[ (int) $id ] ?? null );
@@ -218,6 +220,8 @@ class Cbf_WPDB {
 				$out[] = (object) array(
 					'ID'           => $id,
 					'post_content' => $row->post_content,
+					'post_title'   => $row->post_title,
+					'post_excerpt' => $row->post_excerpt,
 				);
 			}
 		}
@@ -225,14 +229,17 @@ class Cbf_WPDB {
 	}
 
 	public function query( array $prepared ): int {
-		list( $content, $id, $expected ) = $prepared[1];
+		list( $content, $title, $excerpt, $id, $expected, $expected_title, $expected_excerpt ) = $prepared[1];
 		if ( is_callable( $this->before_update ) ) {
 			( $this->before_update )( $id );
 		}
-		if ( ! isset( $this->rows[ $id ] ) || $this->rows[ $id ]->post_content !== $expected ) {
+		$row = $this->rows[ $id ] ?? null;
+		if ( ! $row || $row->post_content !== $expected || $row->post_title !== $expected_title || $row->post_excerpt !== $expected_excerpt ) {
 			return 0;
 		}
-		$this->rows[ $id ]->post_content = $content;
+		$row->post_content = $content;
+		$row->post_title   = $title;
+		$row->post_excerpt = $excerpt;
 		++$this->updates;
 		return 1;
 	}
@@ -311,6 +318,26 @@ $GLOBALS['wpdb']->before_update = static function ( int $id ): void {
 $report = Intelligence_Wiki_Content_Backfill::run_batch( 100, 0, false );
 cbf_assert( 'row edited during the pass keeps the newer content', 'Edited meanwhile.' === $GLOBALS['wpdb']->rows[2]->post_content );
 cbf_assert( 'other changed rows are still written', 3 === $report['updated'] && 4 === $report['changed'], json_encode( $report ) );
+
+echo "\n[titles and excerpts are restricted too]\n";
+$GLOBALS['wpdb']       = new Cbf_WPDB();
+$GLOBALS['wpdb']->rows = array(
+	1 => new WP_Post( array( 'ID' => 1, 'post_title' => 'Release notes <img src=x onerror=alert(1)>', 'post_content' => $clean ) ),
+	2 => new WP_Post( array( 'ID' => 2, 'post_title' => 'Plain', 'post_excerpt' => 'Short <script>alert(1)</script><strong>bold</strong>', 'post_content' => $clean ) ),
+	3 => new WP_Post( array( 'ID' => 3, 'post_title' => 'a < b and c', 'post_content' => $clean ) ),
+	4 => new WP_Post( array( 'ID' => 4, 'post_type' => 'post', 'post_title' => 'Other <img src=x onerror=alert(1)>', 'post_content' => $clean ) ),
+	5 => new WP_Post( array( 'ID' => 5, 'post_type' => 'revision', 'post_parent' => 1, 'post_title' => 'Release notes <img src=x onerror=alert(1)>', 'post_content' => $clean ) ),
+);
+$report = Intelligence_Wiki_Content_Backfill::run_batch( 100, 0, false );
+$rows   = $GLOBALS['wpdb']->rows;
+cbf_assert( 'rows with tagged titles or excerpts are reported', array( 1, 2, 5 ) === $report['changed_ids'], json_encode( $report['changed_ids'] ) );
+cbf_assert( 'wiki title is reduced to plain text', 'Release notes' === $rows[1]->post_title, $rows[1]->post_title );
+cbf_assert( 'wiki revision title is reduced to plain text', ! str_contains( $rows[5]->post_title, '<' ), $rows[5]->post_title );
+cbf_assert( 'wiki excerpt keeps allowed markup only', ! cbf_is_active( $rows[2]->post_excerpt ) && str_contains( $rows[2]->post_excerpt, '<strong>bold</strong>' ), $rows[2]->post_excerpt );
+cbf_assert( 'title without tags is unchanged', 'a < b and c' === $rows[3]->post_title );
+cbf_assert( 'non-wiki title is untouched', str_contains( $rows[4]->post_title, 'onerror' ) );
+cbf_assert( 'content is unchanged when only the title changed', $clean === $rows[1]->post_content );
+cbf_assert( 'backfill version covers titles and excerpts', version_compare( Intelligence_Wiki_Content_Backfill::VERSION, '2', '>=' ) );
 
 echo "\n[version-gated background schedule]\n";
 $GLOBALS['wpdb']             = $fixture();

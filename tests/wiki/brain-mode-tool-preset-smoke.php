@@ -60,6 +60,7 @@ $tools = apply_filters(
 		'wiki_brain_retrieve'    => array( 'modes' => array( 'chat' ) ),
 		'wiki_graph_search_entities' => array( 'modes' => array( 'chat' ) ),
 		'wiki_create'            => array( 'modes' => array( 'chat' ) ),
+		'wiki_observe'           => array( 'modes' => array( 'pipeline', 'chat' ) ),
 	)
 );
 
@@ -68,6 +69,8 @@ foreach ( array( 'wiki_tree', 'wiki_read', 'wiki_search', 'wiki_chronology', 'wi
 }
 
 intel_brain_mode_assert( ! in_array( Intelligence_Wiki_Brain_Mode::MODE, $tools['wiki_create']['modes'] ?? array(), true ), 'write tools are not included in the read-only preset' );
+intel_brain_mode_assert( ! in_array( Intelligence_Wiki_Brain_Mode::MODE, $tools['wiki_observe']['modes'] ?? array(), true ), 'wiki_observe is not included in the read-only preset' );
+intel_brain_mode_assert( ! in_array( 'wiki_observe', Intelligence_Wiki_Brain_Mode::tool_names(), true ), 'default preset lists no observation writer' );
 
 add_filter(
 	'intelligence_wiki_brain_mode_tools',

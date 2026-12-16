@@ -178,6 +178,10 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 						'type'        => 'string',
 						'description' => 'Optional wiki root path. When set, identity resolution, slug reuse, similar-page matching, and reparenting are confined to this subtree.',
 					),
+					'owner_flow_id'     => array(
+						'type'        => 'integer',
+						'description' => 'Optional Data Machine flow ID. When present, the write may only update an existing article that this flow wrote; 0 allows no updates. New articles are unaffected.',
+					),
 				),
 			),
 			'output_schema' => array(
@@ -284,7 +288,8 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 		if ( is_wp_error( $terms ) ) {
 			return Intelligence_Wiki_Helpers::terms_error( $terms );
 		}
-		$title = trim( $input['title'] ?? '' );
+		$title = trim( (string) ( $input['title'] ?? '' ) );
+		$title = str_contains( $title, '<' ) ? trim( wp_strip_all_tags( $title ) ) : $title;
 		if ( '' === $title ) {
 			return array(
 				'success' => false,
@@ -539,6 +544,37 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 			$dm_input['post_status'] = self::existing_post_status( $input, $existing );
 		}
 
+		// The target may have been matched by title + parent, provenance, or
+		// generated identity rather than an explicit slug, so the caller's
+		// per-article capabilities are checked against what was resolved.
+		$resolved_parent_id = 0;
+		if ( '' !== $write_parent_ref && '0' !== $write_parent_ref ) {
+			$existing_parent    = Intelligence_Wiki_Helpers::resolve_article_id( $write_parent_ref );
+			$resolved_parent_id = is_wp_error( $existing_parent ) ? 0 : (int) $existing_parent;
+		}
+		if ( $existing instanceof \WP_Post && array_key_exists( 'owner_flow_id', $input ) && ! self::written_by_flow( (int) $existing->ID, (int) $input['owner_flow_id'] ) ) {
+			return array(
+				'success'    => false,
+				'action'     => 'rejected',
+				'error_code' => 'intelligence_wiki_unowned_target',
+				'message'    => sprintf(
+					'Wiki article #%d (%s) was not written by this flow, so this write cannot update it. Choose a different title or parent_path, or mount the flow at a wiki root that owns this article.',
+					(int) $existing->ID,
+					Intelligence_Wiki_Helpers::build_path( $existing )
+				),
+			);
+		}
+
+		$allowed = self::authorize_resolved_write( $existing, (string) $dm_input['post_status'], $resolved_parent_id );
+		if ( true !== $allowed ) {
+			return array(
+				'success'    => false,
+				'action'     => 'rejected',
+				'error_code' => $allowed->get_error_code(),
+				'message'    => $allowed->get_error_message(),
+			);
+		}
+
 		// Resolve the write parent only after generated-page preflight has had
 		// a chance to reject or stage the write. Resolving slug paths creates
 		// auto-stub wiki nodes, so doing it earlier leaves visible empty leaves
@@ -757,6 +793,17 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 			'action'  => $action,
 			'post_id' => (int) $written,
 		);
+	}
+
+	/**
+	 * Whether a Data Machine flow wrote an article (post-tracking meta).
+	 *
+	 * @param int $post_id Wiki article ID.
+	 * @param int $flow_id Data Machine flow ID.
+	 * @return bool
+	 */
+	private static function written_by_flow( int $post_id, int $flow_id ): bool {
+		return $flow_id > 0 && $post_id > 0 && (int) get_post_meta( $post_id, '_datamachine_post_flow_id', true ) === $flow_id;
 	}
 
 	/**

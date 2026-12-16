@@ -1431,8 +1431,8 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	/**
 	 * Apply the wiki content allowlist to stored wiki pages and revisions.
 	 *
-	 * Runs the same sanitiser as the wiki write filter over existing
-	 * post_content, in batches. Unchanged rows are skipped and changed rows
+	 * Runs the same sanitisers as the wiki write filter over existing
+	 * post_content, post_title (plain text), and post_excerpt, in batches. Unchanged rows are skipped and changed rows
 	 * keep their modified date. A completed run marks the background backfill
 	 * as done.
 	 *

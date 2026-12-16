@@ -98,9 +98,11 @@ class Intelligence_UpdateConfigAbility {
 			'datamachine_tools',
 			static function ( array $tools ): array {
 				$tools[ self::TOOL_NAME ] = array(
-					'_callable' => array( self::class, 'get_tool_definition' ),
-					'modes'     => array( 'chat', 'pipeline' ),
-					'ability'   => self::NAME,
+					'_callable'                => array( self::class, 'get_tool_definition' ),
+					'modes'                    => array( 'chat', 'pipeline' ),
+					'ability'                  => self::NAME,
+					// Config writes are opt-in for pipeline AI steps.
+					'requires_pipeline_opt_in' => true,
 				);
 				return $tools;
 			}
@@ -109,10 +111,12 @@ class Intelligence_UpdateConfigAbility {
 
 	public static function get_tool_definition(): array {
 		return array(
-			'class'       => self::class,
-			'method'      => 'handle_tool_call',
-			'description' => 'Update Intelligence operational config — team, role, and subscriptions. Regenerates context files automatically.',
-			'parameters'  => array(
+			'class'                    => self::class,
+			'method'                   => 'handle_tool_call',
+			'mutating'                 => true,
+			'requires_pipeline_opt_in' => true,
+			'description'              => 'Update Intelligence operational config — team, role, and subscriptions. Regenerates context files automatically.',
+			'parameters'               => array(
 				'team'          => array(
 					'type'        => 'string',
 					'required'    => false,
