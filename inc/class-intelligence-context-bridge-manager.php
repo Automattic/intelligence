@@ -783,6 +783,60 @@ class Intelligence_Context_Bridge_Manager {
 	}
 
 	/**
+	 * Stop every bridge spawned from this plugin install and remove its state.
+	 *
+	 * Used on deactivation and uninstall. The state directory can be shared by
+	 * several WordPress installs on one host, so a bridge is only stopped when
+	 * its argv carries this install's bridge script path plus the recorded
+	 * server key and instance token. Other installs' bridges and state files
+	 * are left untouched.
+	 *
+	 * @return int Number of bridges stopped.
+	 */
+	public static function stop_owned_bridges(): int {
+		if ( ! self::has_process_runtime() || ! self::has_signal_runtime() ) {
+			return 0;
+		}
+
+		$bridge_dir  = self::bridge_state_dir();
+		$host_bridge = self::resolve_bridge_host_path();
+		if ( null === $bridge_dir || null === $host_bridge || ! is_dir( $bridge_dir ) ) {
+			return 0;
+		}
+
+		$stopped = 0;
+		foreach ( (array) glob( $bridge_dir . '/mcp-bridge-*.json' ) as $state_file ) {
+			$state = json_decode( (string) file_get_contents( (string) $state_file ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Host bridge state file.
+			if ( ! is_array( $state ) || empty( $state['pid'] ) || ! is_string( $state['serverKey'] ?? null ) || ! is_string( $state['instanceToken'] ?? null ) ) {
+				continue;
+			}
+
+			$pid        = (int) $state['pid'];
+			$server_key = $state['serverKey'];
+			$token      = $state['instanceToken'];
+			$args       = self::read_process_args( $pid );
+			if ( ! is_array( $args ) || ! in_array( $host_bridge, $args, true ) || ! self::process_args_match_bridge( $args, $server_key, $token ) ) {
+				continue;
+			}
+
+			if ( ! self::terminate_owned_bridge( $pid, $server_key, $token ) ) {
+				continue;
+			}
+
+			++$stopped;
+			self::remove_bridge_state( (string) $state_file );
+			foreach ( array( '.lock', '.startup.log' ) as $suffix ) {
+				$sibling = "{$bridge_dir}/mcp-bridge-{$server_key}{$suffix}";
+				if ( is_file( $sibling ) ) {
+					shell_exec( 'rm -f ' . escapeshellarg( $sibling ) );
+				}
+			}
+		}
+
+		return $stopped;
+	}
+
+	/**
 	 * Remove a bridge state file from the host filesystem.
 	 */
 	private static function remove_bridge_state( string $state_file ): void {

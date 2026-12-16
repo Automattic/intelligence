@@ -365,6 +365,19 @@ add_action( 'plugins_loaded', 'intelligence_bootstrap', 20 );
 require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/register-system-tasks.php';
 
 /**
+ * Stop bridge processes and scheduled work started by this install.
+ *
+ * @since 1.1.5
+ */
+function intelligence_deactivate(): void {
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-environment.php';
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-context-bridge-manager.php';
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-uninstaller.php';
+	Intelligence_Uninstaller::deactivate();
+}
+register_deactivation_hook( __FILE__, 'intelligence_deactivate' );
+
+/**
  * Register WP-CLI commands (always available when WP-CLI is running).
  *
  * @since 1.0.0
