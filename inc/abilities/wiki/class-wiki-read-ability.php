@@ -144,9 +144,11 @@ class Intelligence_Wiki_Read_Ability extends Intelligence_Wiki_Ability_Base {
 		// post_content is raw markdown — see Intelligence_Wiki_Format
 		// for the storage contract and the wp_insert_post_data hook
 		// that keeps it that way regardless of which write path
-		// landed it in wp_posts.
+		// landed it in wp_posts. The content allowlist is re-applied
+		// here so rows stored before write-time sanitising are never
+		// returned as-is.
 		$article              = Intelligence_Wiki_Helpers::format_article( $post );
-		$article['content']   = (string) $post->post_content;
+		$article['content']   = Intelligence_Wiki_Helpers::stored_content( (string) $post->post_content );
 		$article['sources']   = class_exists( 'Intelligence_Wiki_Provenance' ) ? Intelligence_Wiki_Provenance::get_sources( (int) $post_id ) : array();
 		$article['freshness'] = class_exists( 'Intelligence_Wiki_Provenance' ) ? Intelligence_Wiki_Provenance::get_freshness( (int) $post_id ) : array();
 		$article['access']    = class_exists( 'Intelligence_Access_Provenance' ) ? Intelligence_Access_Provenance::build_access(

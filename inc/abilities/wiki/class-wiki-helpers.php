@@ -1349,10 +1349,26 @@ class Intelligence_Wiki_Helpers {
 	}
 
 	/**
+	 * Apply the wiki content allowlist to stored post_content for output.
+	 *
+	 * Uses the same sanitiser as the wiki write filter, so content stored
+	 * before write-time sanitising is filtered the same way on read.
+	 *
+	 * @param string $post_content Stored markdown.
+	 * @return string
+	 */
+	public static function stored_content( string $post_content ): string {
+		return class_exists( 'Intelligence_Wiki_Format' )
+			? Intelligence_Wiki_Format::sanitize_markdown( $post_content )
+			: $post_content;
+	}
+
+	/**
 	 * Convert wiki post_content to readable plain text for search snippets.
 	 *
 	 * Wiki post_content is markdown (see `Intelligence_Wiki_Format`). Strips tags
-	 * and normalizes whitespace for snippet extraction.
+	 * and normalizes whitespace for snippet extraction. Text that decodes back
+	 * into markup is passed through the wiki content allowlist.
 	 *
 	 * @param string $post_content Markdown post content.
 	 * @return string Plain text suitable for snippet extraction.
@@ -1363,7 +1379,7 @@ class Intelligence_Wiki_Helpers {
 		}
 
 		$text = wp_strip_all_tags( $post_content );
-		$text = html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$text = self::stored_content( html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
 
 		return trim( (string) preg_replace( '/\s+/', ' ', $text ) );
 	}

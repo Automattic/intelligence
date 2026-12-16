@@ -126,6 +126,11 @@ function intelligence_bootstrap(): void {
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-format.php';
 	Intelligence_Wiki_Format::register();
 
+	// One-time, batched pass that applies the same content allowlist to
+	// wiki pages and revisions stored before write-time sanitising.
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-content-backfill.php';
+	Intelligence_Wiki_Content_Backfill::register();
+
 	// Wiki render blocks — generic server-rendered wiki data surfaces for themes.
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-template.php';
 	Intelligence_Wiki_Template::register();

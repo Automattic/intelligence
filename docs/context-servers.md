@@ -58,8 +58,9 @@ wp intelligence read https://github.com/example-org/example-repo/issues/42
 | `search_provider_aliases` | `{}` | Map user-facing `--in` scopes to provider names. |
 | `auth_url`, `provider_dashboard_url` | — | Links shown when auth is missing. |
 | `server_label` | `Context Server` | Display name. |
+| `hydration_hosts` | host of `url` | Hosts that MCP fetch steps may read full content from for result items. Either a list (`["example.com", "*.example.org"]`) or a map from provider slug (or `*`) to a list. `*.domain` matches subdomains only. IPs, ports, and paths are rejected. Stdio servers hydrate nothing unless this key is set. |
 
-The `intelligence_streamable_http_headers` and `intelligence_bridge_spawn_env` filters let plugins adjust headers and process environment at connect time.
+The `intelligence_streamable_http_headers` and `intelligence_bridge_spawn_env` filters let plugins adjust headers and process environment at connect time. The `intelligence_provider_hydration_hosts` filter adjusts the resolved hydration host list per server and provider.
 
 ## Auth safety
 

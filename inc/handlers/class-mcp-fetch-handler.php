@@ -33,6 +33,10 @@ if ( ! class_exists( __NAMESPACE__ . '\\MCPFetchContract' ) ) {
 	require_once __DIR__ . '/class-mcp-fetch-contract.php';
 }
 
+if ( ! class_exists( '\\Intelligence_Read_Host_Allowlist' ) ) {
+	require_once __DIR__ . '/../read/class-intelligence-read-host-allowlist.php';
+}
+
 class MCPFetchHandler extends FetchHandler {
 
 	use HandlerRegistrationTrait;
@@ -154,7 +158,7 @@ class MCPFetchHandler extends FetchHandler {
 
 		// If result has 'items' key, it came from our normalization.
 		if ( isset( $result['items'] ) ) {
-			$result = $this->hydrateResultItems( $result, $tool, $context, $agent_slug, $server_key );
+			$result = $this->hydrateResultItems( $result, $tool, $context, $agent_slug, $server_key, $provider, $server_config );
 			$result = $this->postProcessResult( $result, $config, $context, $server_key, $provider, $tool, $agent_slug );
 			if ( $this->isPostProcessFailure( $result ) ) {
 				$error       = (string) ( $result['error'] ?? 'MCP fetch result post-processing failed.' );
@@ -1106,17 +1110,26 @@ class MCPFetchHandler extends FetchHandler {
 	/**
 	 * Hydrate search-like MCP hits to full source bodies when possible.
 	 *
-	 * @param array            $result  Normalized MCP result.
-	 * @param string           $tool    MCP tool name.
-	 * @param ExecutionContext $context Execution context for logging.
+	 * Only item URLs on the server's hydration host list are read; see
+	 * Intelligence_Read_Host_Allowlist for how the list is resolved.
+	 *
+	 * @param array            $result        Normalized MCP result.
+	 * @param string           $tool          MCP tool name.
+	 * @param ExecutionContext $context       Execution context for logging.
+	 * @param string           $agent_slug    Agent slug for scoped config.
+	 * @param string           $server_key    Context server that returned the items.
+	 * @param string           $provider      Provider on that server.
+	 * @param array            $server_config Context server config, when already loaded.
 	 * @return array Result with hydrated item bodies where available.
 	 */
-	private function hydrateResultItems( array $result, string $tool, ExecutionContext $context, string $agent_slug = '', string $server_key = '' ): array {
+	private function hydrateResultItems( array $result, string $tool, ExecutionContext $context, string $agent_slug = '', string $server_key = '', string $provider = '', array $server_config = array() ): array {
 		if ( empty( $result['items'] ) || ! is_array( $result['items'] ) ) {
 			return $result;
 		}
 
-		$hydrated = 0;
+		$allowed_hosts = null;
+		$hydrated      = 0;
+		$rejected      = 0;
 		foreach ( $result['items'] as $index => $item ) {
 			if ( ! is_array( $item ) || ! $this->shouldHydrateItem( $item, $tool ) ) {
 				continue;
@@ -1127,14 +1140,22 @@ class MCPFetchHandler extends FetchHandler {
 				continue;
 			}
 
+			if ( null === $allowed_hosts ) {
+				$allowed_hosts = \Intelligence_Read_Host_Allowlist::for_server( $server_key, $provider, $server_config, $agent_slug );
+			}
+			if ( ! \Intelligence_Read_Host_Allowlist::url_allowed( $url, $allowed_hosts ) ) {
+				++$rejected;
+				continue;
+			}
+
 			// Item URLs come from the remote response: hydrate only through
-			// remote provider resolvers on valid external hosts, never locally.
+			// remote provider resolvers on allowlisted external hosts, never locally.
 			$envelope = \Intelligence_Read::run( array_filter( array(
 				'ref'         => $url,
 				'agent_slug'  => $agent_slug,
 				'server_key'  => $server_key,
 				'remote_only' => true,
-			) ) );
+			) ) + array( 'allowed_hosts' => $allowed_hosts ) );
 			if ( empty( $envelope['success'] ) ) {
 				continue;
 			}
@@ -1172,6 +1193,11 @@ class MCPFetchHandler extends FetchHandler {
 
 			$result['items'][ $index ]['metadata'] = $metadata;
 			++$hydrated;
+		}
+
+		if ( $rejected > 0 ) {
+			$result['diagnostics']['hydration_host_rejected_items'] = $rejected;
+			$context->log( 'info', sprintf( 'MCP: Skipped hydration for %d item(s) whose source host is not on the hydration host list.', $rejected ) );
 		}
 
 		if ( $hydrated > 0 ) {

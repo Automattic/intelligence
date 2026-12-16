@@ -136,7 +136,7 @@ class Intelligence_AgentProvisionAbility {
 
 		$config_updates = array();
 		if ( ! empty( $input['context_servers'] ) && is_array( $input['context_servers'] ) ) {
-			$config_updates['context_servers'] = $input['context_servers'];
+			$config_updates['context_servers'] = Intelligence_Config_Values::context_servers( $input['context_servers'] );
 		}
 		if ( ! empty( $team ) ) {
 			$config_updates['team'] = $team;
