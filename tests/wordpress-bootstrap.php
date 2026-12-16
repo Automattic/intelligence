@@ -23,6 +23,7 @@ tests_add_filter(
 
 		require_once $plugin_dir . '/inc/class-intelligence-runtime-capabilities.php';
 		require_once $plugin_dir . '/inc/class-intelligence-capabilities.php';
+		require_once $plugin_dir . '/inc/class-intelligence-access-provenance.php';
 		require_once $plugin_dir . '/inc/wiki/class-intelligence-wiki-post-type.php';
 		require_once $plugin_dir . '/inc/wiki/class-intelligence-wiki-taxonomies.php';
 		require_once $plugin_dir . '/inc/wiki/class-intelligence-wiki-public-read-policy.php';
