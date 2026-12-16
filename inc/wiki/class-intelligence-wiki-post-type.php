@@ -102,6 +102,7 @@ class Intelligence_Wiki_Post_Type {
 				'custom-fields',
 				'excerpt',
 			),
+			// Shared with posts; Intelligence_Wiki_Private_Access keeps wiki-only terms and wiki counts out of public term surfaces.
 			'taxonomies'          => array( 'category', 'post_tag' ),
 			'menu_icon'           => 'dashicons-book-alt',
 			'menu_position'       => 25,
