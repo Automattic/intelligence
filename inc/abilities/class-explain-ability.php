@@ -120,6 +120,11 @@ final class Intelligence_Explain_Ability {
 	 * @return array<string,mixed>
 	 */
 	public static function execute( array $input ): array {
+		$agent_error = Intelligence_Config::agent_slug_error( (string) ( $input['agent_slug'] ?? '' ) );
+		if ( null !== $agent_error ) {
+			return Intelligence_Explain_Envelope::error( (string) ( $input['ref'] ?? '' ), 'agent_forbidden', $agent_error->get_error_message(), array() );
+		}
+
 		return Intelligence_Explain::run( $input );
 	}
 }

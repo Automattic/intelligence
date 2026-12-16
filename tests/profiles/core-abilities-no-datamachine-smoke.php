@@ -87,6 +87,7 @@ function add_action( string $hook, callable $callback, int $priority = 10 ): voi
 function add_filter( string $hook, callable $callback, int $priority = 10 ): void { $GLOBALS['intelligence_profile_actions'][ $hook ][ $priority ][] = $callback; }
 function register_post_type( string $post_type, array $args ): void { $GLOBALS['intelligence_profile_post_type'][ $post_type ] = $args; }
 function plugin_dir_path( string $file ): string { return dirname( $file ) . '/'; }
+function register_deactivation_hook( string $file, callable $callback ): void { $GLOBALS['intelligence_profile_deactivation'][ $file ] = $callback; }
 
 function profile_assert( bool $condition, string $message ): void {
 	if ( ! $condition ) {

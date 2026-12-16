@@ -104,7 +104,17 @@ class Intelligence_Corpus_List_Ability {
 	}
 
 	public static function execute( array $input ): array {
-		$corpora = array_values( Intelligence_Corpus_Config::all( (string) ( $input['agent_slug'] ?? '' ) ) );
+		$agent_slug = (string) ( $input['agent_slug'] ?? '' );
+		if ( ! Intelligence_Config::can_access_agent_slug( $agent_slug ) ) {
+			return array(
+				'success' => false,
+				'message' => 'You are not allowed to use this agent.',
+				'corpora' => array(),
+				'count'   => 0,
+			);
+		}
+
+		$corpora = array_values( Intelligence_Corpus_Config::all( $agent_slug ) );
 
 		return array(
 			'success' => true,

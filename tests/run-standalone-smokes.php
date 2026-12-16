@@ -217,6 +217,11 @@ function intelligence_smoke_runner_main() {
 		if ( '' === $path ) {
 			continue;
 		}
+		// Monorepo checkouts keep the plugin under plugins/<slug>, the same
+		// layout the Homeboy WordPress extension resolves.
+		if ( is_file( $path . '/plugins/' . $slug . '/' . $slug . '.php' ) ) {
+			$path .= '/plugins/' . $slug;
+		}
 		$roots[ $slug ] = $path;
 		putenv( $env_name . '=' . $path );
 		fwrite( STDERR, "Dependency: {$env_name}={$path}\n" );

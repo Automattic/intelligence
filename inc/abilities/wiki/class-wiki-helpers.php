@@ -631,6 +631,10 @@ class Intelligence_Wiki_Helpers {
 
 		if ( class_exists( 'Intelligence_Config' ) ) {
 			$agent_slug = isset( $input['agent_slug'] ) ? (string) $input['agent_slug'] : '';
+			// An agent the caller may not use falls back to the default agent's config.
+			if ( ! \Intelligence_Config::can_access_agent_slug( $agent_slug ) ) {
+				$agent_slug = '';
+			}
 			$configured = \Intelligence_Config::get_value( 'wiki_default_status', $agent_slug, '' );
 
 			if ( is_string( $configured ) && '' !== $configured ) {

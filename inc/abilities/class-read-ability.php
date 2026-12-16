@@ -178,6 +178,11 @@ class Intelligence_ReadAbility {
 			return Intelligence_Read_Envelope::error( '', 'Ref is required — pass `ref` or `refs`.' );
 		}
 
+		$agent_error = Intelligence_Config::agent_slug_error( (string) ( $input['agent_slug'] ?? '' ) );
+		if ( null !== $agent_error ) {
+			return Intelligence_Read_Envelope::error( $ref, $agent_error->get_error_message() );
+		}
+
 		return Intelligence_Read::run(
 			array(
 				'ref'        => $ref,

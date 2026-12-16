@@ -152,8 +152,13 @@ class Intelligence_Rest_Sources_Controller {
 	 * and MCP-backed providers.
 	 */
 	public static function source_inventory( WP_REST_Request $request ): WP_REST_Response {
+		$agent_slug = (string) $request->get_param( 'agent' );
+		if ( ! Intelligence_Config::can_access_agent_slug( $agent_slug ) ) {
+			return Intelligence_Rest_Response_Helper::error( 'You are not allowed to use this agent.', 403 );
+		}
+
 		$result = Intelligence_Source_Inventory::get(
-			(string) $request->get_param( 'agent' ),
+			$agent_slug,
 			array(
 				'server'      => (string) $request->get_param( 'server' ),
 				'provider'    => (string) $request->get_param( 'provider' ),

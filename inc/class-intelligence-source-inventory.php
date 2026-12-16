@@ -185,12 +185,20 @@ class Intelligence_Source_Inventory {
 			$errors = array_merge( $errors, $remote['errors'] );
 		}
 
-		return array(
+		$result = array(
 			'success' => empty( $errors ),
 			'rows'    => self::sort_rows( $rows ),
 			'servers' => $remote['servers'],
 			'errors'  => $errors,
 		);
+
+		// Diagnostics can echo configured values (connection errors, URLs): scrub credentials.
+		if ( class_exists( 'Intelligence_Config_Redaction' ) && self::has_callable_method( 'Intelligence_Context_Client', 'all_server_configs' ) ) {
+			$secrets = Intelligence_Config_Redaction::secret_values( (array) Intelligence_Context_Client::all_server_configs( $agent_slug ) );
+			$result  = Intelligence_Config_Redaction::scrub( $result, $secrets );
+		}
+
+		return $result;
 	}
 
 	/**

@@ -1634,6 +1634,7 @@ class Intelligence_Command {
 	 *
 	 *     wp intelligence config
 	 *     wp intelligence config get --format=json
+	 *     wp intelligence config get --format=json --reveal
 	 *     wp intelligence config set --team=Platform --role=Developer
 	 *     wp intelligence config set --wiki_default_status=private
 	 *
@@ -1696,11 +1697,16 @@ class Intelligence_Command {
 			return;
 		}
 
+		// Context-server credentials (headers, env, proxy and URL credentials) are
+		// redacted in every format unless --reveal is passed explicitly.
+		if ( empty( $assoc_args['reveal'] ) ) {
+			$config = Intelligence_Config_Redaction::redact( $config );
+		}
+
 		// Mask values for any key that looks sensitive (api keys, tokens, secrets, passwords).
 		// Defense-in-depth — credentials should be in DM auth, but if anyone hooks
 		// `intelligence_config_string_keys` to add a credential here, at least it won't
-		// print in the human table view. JSON output preserves raw values so automation
-		// and inspection still work.
+		// print in the human table view.
 		$is_sensitive = static function ( string $key ): bool {
 			return (bool) preg_match( '/(_api_key|_token|_secret|_password)$/i', $key );
 		};
