@@ -5,7 +5,8 @@
  * Shared filesystem confinement helpers for wiki import adapters and the
  * import ability. Every importer read resolves through `realpath()` and must
  * stay under the vault root; attachments are limited to an allowlist of
- * media types before they reach the media library.
+ * media types before they reach the media library. Vault-supplied statuses
+ * are bounded by the operator's status so a vault can only lower visibility.
  *
  * Kept free of WordPress calls so adapters stay testable without WP loaded.
  *
@@ -140,5 +141,42 @@ class Intelligence_Import_Path_Guard {
 	public static function is_allowed_attachment( string $filename ): bool {
 		$ext = strtolower( pathinfo( $filename, PATHINFO_EXTENSION ) );
 		return '' !== $ext && in_array( $ext, self::ATTACHMENT_EXTS, true );
+	}
+
+	/**
+	 * Bound a vault-supplied status by the operator's import status.
+	 *
+	 * The operator status is a ceiling: vault metadata may select a less
+	 * visible status (private, draft, pending) but never a more visible one.
+	 * Unknown or blank vault statuses fall back to the operator status.
+	 *
+	 * @param string $vault_status    Status from vault/bundle metadata.
+	 * @param string $operator_status Status chosen by the operator.
+	 * @return string Bounded status.
+	 */
+	public static function bound_status( string $vault_status, string $operator_status ): string {
+		$operator_status = strtolower( trim( $operator_status ) );
+		$vault_status    = strtolower( trim( $vault_status ) );
+		if ( '' === $operator_status ) {
+			$operator_status = 'publish';
+		}
+		if ( '' === $vault_status || ! in_array( $vault_status, array( 'publish', 'future', 'private', 'draft', 'pending' ), true ) ) {
+			return $operator_status;
+		}
+
+		return self::status_rank( $vault_status ) <= self::status_rank( $operator_status ) ? $vault_status : $operator_status;
+	}
+
+	/**
+	 * Rank a status by how widely it exposes the article.
+	 */
+	private static function status_rank( string $status ): int {
+		if ( 'publish' === $status || 'future' === $status ) {
+			return 3;
+		}
+		if ( 'private' === $status ) {
+			return 2;
+		}
+		return 1;
 	}
 }

@@ -53,6 +53,19 @@ class WikiUpsertSettings extends SettingsHandler {
 				),
 				'required'    => false,
 			),
+			'post_status'       => array(
+				'type'        => 'select',
+				'label'       => __( 'Post status', 'intelligence' ),
+				'description' => __( 'Status for articles this flow writes. When unset, new articles use the wiki default and updates keep the article\'s current status. Updates never make an existing article more visible.', 'intelligence' ),
+				'options'     => array(
+					''        => __( 'Not set (keep current / wiki default)', 'intelligence' ),
+					'publish' => __( 'Publish', 'intelligence' ),
+					'private' => __( 'Private', 'intelligence' ),
+					'pending' => __( 'Pending review', 'intelligence' ),
+					'draft'   => __( 'Draft', 'intelligence' ),
+				),
+				'required'    => false,
+			),
 		);
 	}
 
@@ -77,9 +90,15 @@ class WikiUpsertSettings extends SettingsHandler {
 			$visibility = '';
 		}
 
+		$post_status = isset( $raw_settings['post_status'] ) ? sanitize_key( (string) $raw_settings['post_status'] ) : '';
+		if ( ! in_array( $post_status, array( 'publish', 'private', 'pending', 'draft' ), true ) ) {
+			$post_status = '';
+		}
+
 		return array(
 			'fixed_parent_path' => $parent_path,
 			'source_visibility' => $visibility,
+			'post_status'       => $post_status,
 		);
 	}
 

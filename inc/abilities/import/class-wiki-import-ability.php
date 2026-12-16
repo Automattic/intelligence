@@ -321,7 +321,15 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 		// Enrich entities with existing-post-id + diff class (new /
 		// updated / no_change) up-front so both the preview summary and
 		// the apply path agree on the plan.
-		$plan = self::plan_entities( $source, $entities );
+		$plan = self::plan_entities(
+			$source,
+			$entities,
+			array(
+				'parent' => $parent_path,
+				// The operator status is a ceiling: vault metadata may only lower it.
+				'status' => $default_status,
+			)
+		);
 
 		$summary = self::build_summary( $source, $real_path, $plan, $extracted );
 
@@ -373,18 +381,40 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 	// ==================================================================
 
 	/**
-	 * Walk entity list, look up existing posts by `source_id`, classify
-	 * each entity as `new`, `updated`, `no_change`, or `observation`.
+	 * Walk entity list, resolve each entity's write target, and classify it
+	 * as `new`, `updated`, `no_change`, or `observation`.
 	 *
+	 * Identity is confined to the import parent subtree: adapter slugs are
+	 * single path segments resolved under the entity's parent path (never
+	 * post IDs or absolute paths), and existing pages outside the subtree are
+	 * never matched, so those entities are created as new pages instead.
 	 * The classification drives both the preview summary and the apply
 	 * step's dispatch. We do NOT write anything here — strictly read.
+	 *
+	 * @param string $source   Adapter key.
+	 * @param array  $entities Adapter entities.
+	 * @param array  $scope    Optional `parent` (import parent path) and
+	 *                         `status` (operator status ceiling).
 	 */
-	public static function plan_entities( string $source, array $entities ): array {
-		$plan = array();
+	public static function plan_entities( string $source, array $entities, array $scope = array() ): array {
+		$root    = self::normalize_import_path( (string) ( $scope['parent'] ?? '' ) );
+		$ceiling = (string) ( $scope['status'] ?? '' );
+		$plan    = array();
 		foreach ( $entities as $entity ) {
+			$entity = self::confine_entity_identity( $entity );
+			if ( '' !== $ceiling ) {
+				$entity['status'] = Intelligence_Import_Path_Guard::bound_status( (string) ( $entity['status'] ?? '' ), $ceiling );
+			}
+
 			$source_id = (string) ( $entity['source_id'] ?? '' );
 			$hash      = (string) ( $entity['source_hash'] ?? '' );
 			$existing  = self::find_existing_post( $source, $source_id );
+			if ( null !== $existing && ! self::post_within_root( $existing, $root ) ) {
+				$existing = null;
+			}
+			if ( null === $existing && empty( $entity['is_daily_note'] ) ) {
+				$existing = self::find_target_post( $entity, $root );
+			}
 
 			$classification = 'new';
 			if ( null !== $existing ) {
@@ -400,9 +430,123 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 				'entity'         => $entity,
 				'existing_id'    => $existing,
 				'classification' => $classification,
+				'scope_root'     => $root,
 			);
 		}
 		return $plan;
+	}
+
+	/**
+	 * Confine an adapter entity's identity to its parent path.
+	 *
+	 * The slug becomes a single sanitized segment; any leading segments of a
+	 * slash slug become sub-sections under the entity's parent path. Numeric
+	 * slugs are dropped (the title derives the slug), so vault content can
+	 * never name an existing post by ID.
+	 *
+	 * @param array $entity Adapter entity.
+	 * @return array Entity with normalized `parent_path` and `slug`.
+	 */
+	private static function confine_entity_identity( array $entity ): array {
+		$parent = self::normalize_import_path( (string) ( $entity['parent_path'] ?? '' ) );
+		$parts  = explode( '/', self::normalize_import_path( (string) ( $entity['slug'] ?? '' ) ) );
+		$leaf   = (string) array_pop( $parts );
+		if ( ! empty( $parts ) && '' !== $parts[0] ) {
+			$parent = trim( $parent . '/' . implode( '/', $parts ), '/' );
+		}
+		if ( is_numeric( $leaf ) ) {
+			$leaf = '';
+		}
+
+		$entity['parent_path'] = $parent;
+		$entity['slug']        = $leaf;
+		return $entity;
+	}
+
+	/**
+	 * Find the existing page at an entity's target path inside the import root.
+	 *
+	 * Walks slugs segment by segment (never treating a segment as a post ID)
+	 * and returns null when any segment is missing or the target is outside
+	 * the root.
+	 *
+	 * @param array  $entity Confined entity.
+	 * @param string $root   Normalized import root path, or '' for the whole wiki.
+	 */
+	private static function find_target_post( array $entity, string $root ): ?int {
+		$leaf = (string) ( $entity['slug'] ?? '' );
+		if ( '' === $leaf ) {
+			$leaf = self::slug_segment( (string) ( $entity['title'] ?? '' ) );
+		}
+		if ( '' === $leaf ) {
+			return null;
+		}
+
+		$path = trim( (string) ( $entity['parent_path'] ?? '' ) . '/' . $leaf, '/' );
+		if ( '' !== $root && $path !== $root && ! str_starts_with( $path, $root . '/' ) ) {
+			return null;
+		}
+
+		$parent_id = 0;
+		foreach ( explode( '/', $path ) as $segment ) {
+			$found = get_posts( array(
+				'post_type'      => 'wiki',
+				'post_status'    => 'any',
+				'name'           => $segment,
+				'post_parent'    => $parent_id,
+				'posts_per_page' => 1,
+				'fields'         => 'ids',
+				'no_found_rows'  => true,
+			) );
+			if ( empty( $found ) ) {
+				return null;
+			}
+			$parent_id = (int) $found[0];
+		}
+
+		return $parent_id > 0 ? $parent_id : null;
+	}
+
+	/**
+	 * Whether an existing post sits at or under the import root path.
+	 *
+	 * @param int    $post_id Post ID.
+	 * @param string $root    Normalized import root path, or '' for the whole wiki.
+	 */
+	private static function post_within_root( int $post_id, string $root ): bool {
+		if ( '' === $root ) {
+			return true;
+		}
+
+		$segments = array();
+		$seen     = array();
+		$post     = get_post( $post_id );
+		while ( $post && ! isset( $seen[ (int) $post->ID ] ) ) {
+			$seen[ (int) $post->ID ] = true;
+			array_unshift( $segments, (string) $post->post_name );
+			$post = (int) $post->post_parent > 0 ? get_post( (int) $post->post_parent ) : null;
+		}
+		$path = implode( '/', $segments );
+
+		return $path === $root || str_starts_with( $path, $root . '/' );
+	}
+
+	/**
+	 * Normalize a slash path into sanitized, non-empty slug segments.
+	 */
+	private static function normalize_import_path( string $path ): string {
+		return implode( '/', array_values( array_filter( array_map(
+			array( self::class, 'slug_segment' ),
+			explode( '/', trim( $path, '/' ) )
+		) ) ) );
+	}
+
+	/**
+	 * Slug a single path segment with the adapters' WP-compatible rule.
+	 */
+	private static function slug_segment( string $value ): string {
+		$value = preg_replace( '/[^a-z0-9_-]+/', '-', strtolower( $value ) ) ?? '';
+		return trim( $value, '-' );
 	}
 
 	/**
@@ -498,7 +642,7 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 				continue;
 			}
 
-			$upsert_result = self::dispatch_upsert( $entity, $content );
+			$upsert_result = self::dispatch_upsert( $entity, $content, $item );
 			if ( is_wp_error( $upsert_result ) ) {
 				$results['errors'][] = array(
 					'source_id' => $entity['source_id'] ?? '',
@@ -547,28 +691,57 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 	/**
 	 * Upsert a normal note.
 	 *
+	 * Writes target the planned page: the matched existing ID when the plan
+	 * found one inside the import root, otherwise a new page at the confined
+	 * parent path. Writes are confined to the import root.
+	 *
+	 * @param array  $entity  Confined entity.
+	 * @param string $content Content with attachment URLs rewritten.
+	 * @param array  $item    Plan item (existing_id, scope_root).
 	 * @return array|\WP_Error
 	 */
-	private static function dispatch_upsert( array $entity, string $content ) {
+	private static function dispatch_upsert( array $entity, string $content, array $item = array() ) {
+		$status = (string) ( $entity['status'] ?? 'publish' );
 		$input  = array(
 			'title'   => (string) $entity['title'],
 			'content' => $content,
-			'status'  => (string) ( $entity['status'] ?? 'publish' ),
+			'status'  => $status,
 		);
 		$parent = (string) ( $entity['parent_path'] ?? '' );
+		if ( ctype_digit( $parent ) ) {
+			// A single numeric segment is a slug, not a post ID: resolve it by path.
+			$resolved = Intelligence_Wiki_Helpers::resolve_or_create_parent_path( $parent, $status );
+			if ( is_wp_error( $resolved ) ) {
+				return $resolved;
+			}
+			$parent = (string) $resolved;
+		}
 		if ( '' !== $parent ) {
 			$input['parent'] = $parent;
 		}
-		$slug = (string) ( $entity['slug'] ?? '' );
-		if ( '' !== $slug ) {
+
+		$existing_id = (int) ( $item['existing_id'] ?? 0 );
+		$slug        = (string) ( $entity['slug'] ?? '' );
+		if ( $existing_id > 0 ) {
+			$input['slug'] = (string) $existing_id;
+		} elseif ( '' !== $slug && ! is_numeric( $slug ) && ! str_contains( $slug, '/' ) ) {
 			$input['slug'] = $slug;
+		}
+
+		$scope_root = (string) ( $item['scope_root'] ?? '' );
+		if ( '' !== $scope_root ) {
+			$input['scope_root'] = $scope_root;
 		}
 
 		$env = Intelligence_Ability_Invoker::invoke( 'intelligence/wiki-upsert', $input );
 		if ( ! $env['ok'] ) {
 			return new \WP_Error( 'wiki_upsert_failed', $env['error'] ? $env['error'] : 'wiki-upsert failed' );
 		}
-		return $env['result'] ?? array();
+		$result = $env['result'] ?? array();
+		if ( empty( $result['success'] ) && 'wiki_write_outside_root' === ( $result['error_code'] ?? '' ) ) {
+			return new \WP_Error( 'wiki_write_outside_root', (string) ( $result['message'] ?? 'Import target is outside the import parent.' ) );
+		}
+		return $result;
 	}
 
 	/**
@@ -878,6 +1051,7 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 				'type'           => $item['classification'],
 				'title'          => (string) $entity['title'],
 				'parent_path'    => (string) $entity['parent_path'],
+				'status'         => (string) ( $entity['status'] ?? '' ),
 				'source_id'      => (string) ( $entity['source_id'] ?? '' ),
 				'existing_id'    => $item['existing_id'],
 				'tag_count'      => count( $entity['tags'] ?? array() ),

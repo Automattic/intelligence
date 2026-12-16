@@ -37,6 +37,8 @@ class Intelligence_Wiki_Append_Ability extends Intelligence_Wiki_Ability_Base {
 	protected static function config(): array {
 		return array(
 			'label'         => __( 'Append to Wiki Article', 'intelligence' ),
+			// Per-article checks on top of the type-level capability.
+			'write_targets' => array( 'target' => 'slug' ),
 			'description'   => __( 'Append markdown to the end of an existing wiki article. Additive, no whole-body rewrite.', 'intelligence' ),
 			'input_schema'  => array(
 				'type'                 => 'object',

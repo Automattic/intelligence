@@ -259,7 +259,7 @@ class Intelligence_Obsidian_Adapter extends Intelligence_Markdown_Folder_Adapter
 		// Tag extraction. Frontmatter + inline `#tag`.
 		$tags = self::extract_tags( $frontmatter, $body );
 
-		// Status override from frontmatter.
+		// Status override from frontmatter, bounded by the operator status.
 		$status = $default_status;
 		if ( isset( $frontmatter['status'] ) && is_string( $frontmatter['status'] ) ) {
 			$status = $frontmatter['status'];
@@ -268,6 +268,7 @@ class Intelligence_Obsidian_Adapter extends Intelligence_Markdown_Folder_Adapter
 		} elseif ( isset( $frontmatter['private'] ) && self::yaml_truthy( $frontmatter['private'] ) ) {
 			$status = 'private';
 		}
+		$status = Intelligence_Import_Path_Guard::bound_status( (string) $status, $default_status );
 
 		// Daily-note detection: YYYY-MM-DD.md anywhere in the vault.
 		$is_daily    = false;
