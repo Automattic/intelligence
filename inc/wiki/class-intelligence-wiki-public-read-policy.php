@@ -9,6 +9,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Intelligence_Wiki_Graph_Normalizer' ) ) {
+	require_once __DIR__ . '/class-intelligence-wiki-graph-normalizer.php';
+}
+
 /**
  * Centralizes read-only wiki access decisions for REST and abilities.
  */
@@ -187,12 +191,17 @@ class Intelligence_Wiki_Public_Read_Policy {
 	 * principals without non-public read access only see facts from published
 	 * pages (an allowlist, so draft, pending, private, future, trashed, and
 	 * missing pages are all excluded), and every principal is subject to the
-	 * page's source-provenance decision. Rows without a source page are kept.
+	 * page's source-provenance decision. Rows without a source page are only
+	 * shown to principals with non-public read access.
 	 *
 	 * @param int $page_id Source wiki post ID.
 	 */
 	public static function can_read_graph_page( int $page_id ): bool {
-		return $page_id <= 0 || ( self::can_read_graph_page_status( $page_id ) && self::can_read_wiki_post_sources( $page_id ) );
+		if ( $page_id <= 0 ) {
+			return self::can_read_non_public_statuses();
+		}
+
+		return self::can_read_graph_page_status( $page_id ) && self::can_read_wiki_post_sources( $page_id );
 	}
 
 	/**
@@ -212,10 +221,8 @@ class Intelligence_Wiki_Public_Read_Policy {
 	/**
 	 * Drop graph entities derived from wiki pages the principal may not read.
 	 *
-	 * Entities whose source page is not readable are dropped, except when the
-	 * page is only hidden by its status and a readable page also asserts a
-	 * relation about the entity. Those entities are kept without the hidden
-	 * page's ID, URL, or aliases.
+	 * Each entity is projected onto the pages that contributed its label and
+	 * aliases; see readable_graph_entity().
 	 *
 	 * @param array $entities Formatted graph entities.
 	 * @return array{items:array<int,array>,omitted:int}
@@ -241,6 +248,13 @@ class Intelligence_Wiki_Public_Read_Policy {
 	/**
 	 * Return the readable projection of one graph entity, or null when hidden.
 	 *
+	 * Labels and aliases are kept only when a readable page contributed them,
+	 * and the source page ID and URL point at a readable contributor. When no
+	 * contributing page is readable, the entity is dropped unless every
+	 * contributor is hidden only by its status and a readable page asserts a
+	 * relation about it; it is then kept without page ID, URL, or aliases, and
+	 * with a label that adds nothing beyond its canonical ID.
+	 *
 	 * @param array|null $entity Formatted graph entity.
 	 * @return array|null
 	 */
@@ -249,20 +263,135 @@ class Intelligence_Wiki_Public_Read_Policy {
 			return null;
 		}
 
-		$page_id = (int) ( $entity['page_id'] ?? 0 );
-		if ( self::can_read_graph_page( $page_id ) ) {
+		$contributions = self::graph_entity_contributions( $entity );
+		unset( $entity['contributions'] );
+
+		$readable = array();
+		foreach ( $contributions as $contribution ) {
+			if ( self::can_read_graph_page( (int) $contribution['page_id'] ) ) {
+				$readable[] = $contribution;
+			}
+		}
+
+		if ( count( $readable ) === count( $contributions ) && ! empty( $readable ) ) {
 			return $entity;
 		}
 
-		if ( ! self::can_read_wiki_post_sources( $page_id ) || ! self::has_readable_graph_relation( $entity ) ) {
+		if ( ! empty( $readable ) ) {
+			return self::project_graph_entity( $entity, $readable );
+		}
+
+		if ( ! self::graph_contributors_source_readable( $contributions ) || ! self::has_readable_graph_relation( $entity ) ) {
 			return null;
 		}
 
+		$canonical_id = (string) ( $entity['canonical_id'] ?? '' );
+		$label        = (string) ( $entity['label'] ?? '' );
+		if ( Intelligence_Wiki_Graph_Normalizer::label_key( $label ) !== Intelligence_Wiki_Graph_Normalizer::label_key( $canonical_id ) ) {
+			$entity['label'] = $canonical_id;
+		}
 		$entity['page_id'] = 0;
 		$entity['aliases'] = array();
 		unset( $entity['page_url'] );
 
 		return $entity;
+	}
+
+	/**
+	 * Restrict an entity's label, aliases, and source page to readable contributors.
+	 *
+	 * @param array $entity   Formatted graph entity without contributions.
+	 * @param array $readable Readable contributions, oldest first.
+	 * @return array
+	 */
+	private static function project_graph_entity( array $entity, array $readable ): array {
+		$allowed = array();
+		$labels  = array();
+		$pages   = array();
+		foreach ( Intelligence_Wiki_Graph_Normalizer::contribution_aliases( $readable ) as $alias ) {
+			$allowed[ strtolower( $alias ) ] = $alias;
+		}
+		foreach ( $readable as $contribution ) {
+			if ( '' !== (string) $contribution['label'] ) {
+				$labels[ strtolower( (string) $contribution['label'] ) ] = (string) $contribution['label'];
+			}
+			if ( (int) $contribution['page_id'] > 0 ) {
+				$pages[] = (int) $contribution['page_id'];
+			}
+		}
+
+		$aliases = array();
+		foreach ( array_merge( (array) ( $entity['aliases'] ?? array() ), array_values( $allowed ) ) as $alias ) {
+			$key = strtolower( trim( (string) $alias ) );
+			if ( isset( $allowed[ $key ] ) && ! isset( $aliases[ $key ] ) ) {
+				$aliases[ $key ] = $allowed[ $key ];
+			}
+		}
+		$entity['aliases'] = array_values( $aliases );
+
+		if ( ! isset( $labels[ strtolower( (string) ( $entity['label'] ?? '' ) ) ] ) ) {
+			$entity['label'] = empty( $labels ) ? (string) ( $entity['canonical_id'] ?? '' ) : (string) end( $labels );
+		}
+
+		unset( $entity['page_url'] );
+		if ( ! in_array( (int) ( $entity['page_id'] ?? 0 ), $pages, true ) ) {
+			$entity['page_id'] = empty( $pages ) ? 0 : (int) end( $pages );
+		}
+		if ( $entity['page_id'] > 0 && function_exists( 'get_permalink' ) ) {
+			$entity['page_url'] = get_permalink( $entity['page_id'] );
+		}
+
+		return $entity;
+	}
+
+	/**
+	 * Per-page label/alias contributions recorded for a formatted entity.
+	 *
+	 * @param array $entity Formatted graph entity.
+	 * @return array<int,array{page_id:int,label:string,aliases:array<int,string>}>
+	 */
+	private static function graph_entity_contributions( array $entity ): array {
+		if ( is_array( $entity['contributions'] ?? null ) ) {
+			return Intelligence_Wiki_Graph_Normalizer::contributions( $entity['contributions'] );
+		}
+
+		return Intelligence_Wiki_Graph_Normalizer::legacy_contributions(
+			(int) ( $entity['page_id'] ?? 0 ),
+			(string) ( $entity['label'] ?? '' ),
+			(array) ( $entity['aliases'] ?? array() )
+		);
+	}
+
+	/**
+	 * Whether no contributing page cites sources the principal may not read.
+	 *
+	 * @param array $contributions Normalized contributions.
+	 */
+	private static function graph_contributors_source_readable( array $contributions ): bool {
+		foreach ( $contributions as $contribution ) {
+			$page_id = (int) $contribution['page_id'];
+			if ( $page_id > 0 && ! self::can_read_wiki_post_sources( $page_id ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether a relation endpoint entity may be referenced by a readable relation.
+	 *
+	 * @param array $entity Formatted graph entity.
+	 */
+	private static function graph_endpoint_readable( array $entity ): bool {
+		$contributions = self::graph_entity_contributions( $entity );
+		foreach ( $contributions as $contribution ) {
+			if ( self::can_read_graph_page( (int) $contribution['page_id'] ) ) {
+				return true;
+			}
+		}
+
+		return self::graph_contributors_source_readable( $contributions );
 	}
 
 	/**
@@ -275,7 +404,7 @@ class Intelligence_Wiki_Public_Read_Policy {
 	}
 
 	/**
-	 * Whether a readable page other than the entity's own asserts a relation about it.
+	 * Whether a readable page asserts a relation about the entity.
 	 *
 	 * @param array $entity Formatted graph entity.
 	 */
@@ -286,9 +415,8 @@ class Intelligence_Wiki_Public_Read_Policy {
 			return false;
 		}
 
-		$own_page = (int) ( $entity['page_id'] ?? 0 );
 		foreach ( Intelligence_Wiki_Graph_Reader::relation_page_ids_for_entity( $root, $canonical_id ) as $page_id ) {
-			if ( $page_id !== $own_page && self::can_read_graph_page( $page_id ) ) {
+			if ( $page_id > 0 && self::can_read_graph_page( $page_id ) ) {
 				return true;
 			}
 		}
@@ -300,9 +428,11 @@ class Intelligence_Wiki_Public_Read_Policy {
 	 * Drop graph relations whose page, subject, or object entity is not readable.
 	 *
 	 * Relation labels, literal values, and evidence are derived from the
-	 * relation's own source page, so that page must be readable. Endpoint
-	 * entities are checked against their source provenance; a readable relation
-	 * already corroborates an endpoint whose own page is only status-hidden.
+	 * relation's own source page, so that page must be readable; relations
+	 * without a source page are only shown to principals with non-public read
+	 * access. Endpoint entities are checked against their contributing pages;
+	 * a readable relation already corroborates an endpoint whose contributors
+	 * are only status-hidden.
 	 *
 	 * @param string $root      Graph root slug.
 	 * @param array  $relations Formatted graph relations.
@@ -315,7 +445,7 @@ class Intelligence_Wiki_Public_Read_Policy {
 		$readable = array();
 		foreach ( $entities as $entity ) {
 			if ( is_array( $entity ) && '' !== (string) ( $entity['canonical_id'] ?? '' ) ) {
-				$readable[ (string) $entity['canonical_id'] ] = self::can_read_wiki_post_sources( (int) ( $entity['page_id'] ?? 0 ) );
+				$readable[ (string) $entity['canonical_id'] ] = self::graph_endpoint_readable( $entity );
 			}
 		}
 		$endpoint_readable = static function ( string $canonical_id ) use ( $root, &$readable ): bool {
@@ -324,7 +454,7 @@ class Intelligence_Wiki_Public_Read_Policy {
 			}
 			if ( ! array_key_exists( $canonical_id, $readable ) ) {
 				$entity                    = Intelligence_Wiki_Graph_Reader::entity( $root, $canonical_id );
-				$readable[ $canonical_id ] = null === $entity || self::can_read_wiki_post_sources( (int) ( $entity['page_id'] ?? 0 ) );
+				$readable[ $canonical_id ] = null === $entity || self::graph_endpoint_readable( $entity );
 			}
 			return $readable[ $canonical_id ];
 		};
@@ -333,8 +463,9 @@ class Intelligence_Wiki_Public_Read_Policy {
 			if ( ! is_array( $relation ) ) {
 				continue;
 			}
-			$ok = self::can_read_graph_page( (int) ( $relation['page_id'] ?? 0 ) )
-				&& self::can_read_graph_page( (int) ( $relation['provenance']['page_id'] ?? 0 ) )
+			$page_id = (int) ( $relation['page_id'] ?? 0 );
+			$ok      = self::can_read_graph_page( $page_id )
+				&& self::can_read_graph_page( (int) ( $relation['provenance']['page_id'] ?? $page_id ) )
 				&& $endpoint_readable( (string) ( $relation['subject_id'] ?? '' ) )
 				&& ( 'entity' !== ( $relation['object_kind'] ?? '' ) || $endpoint_readable( (string) ( $relation['object_id'] ?? '' ) ) );
 			if ( ! $ok ) {

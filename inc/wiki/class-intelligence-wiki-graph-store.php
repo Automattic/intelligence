@@ -71,6 +71,8 @@ class Intelligence_Wiki_Graph_Store {
 	 * Alias merge rule: aliases are a case-insensitive union of existing
 	 * aliases, incoming aliases, and the previous/incoming labels. The
 	 * canonical ID remains the stable identity; aliases only help lookup.
+	 * The label and aliases each page wrote are also recorded per page so
+	 * read policy only shows values contributed by pages the reader may read.
 	 *
 	 * @param string $root Root slug.
 	 * @param array  $entity Entity payload.
@@ -108,8 +110,14 @@ class Intelligence_Wiki_Graph_Store {
 
 		$canonical_id = self::resolve_entity_canonical_id_for_write( $root, $type, $canonical_id, $label, $aliases );
 
-		$existing = self::get_entity( $root, $canonical_id );
-		$aliases  = self::merge_aliases(
+		$existing      = self::get_entity( $root, $canonical_id );
+		$contributions = Intelligence_Wiki_Graph_Normalizer::add_contribution(
+			(array) ( $existing['contributions'] ?? array() ),
+			$page_id,
+			$label,
+			array_merge( $aliases, array( $canonical_id ) )
+		);
+		$aliases       = self::merge_aliases(
 			$existing['aliases'] ?? array(),
 			$aliases,
 			array_filter( array( $existing['label'] ?? '', $raw_id, $canonical_id, $label ) )
@@ -117,13 +125,14 @@ class Intelligence_Wiki_Graph_Store {
 
 		global $wpdb;
 		$data = array(
-			'root_slug'    => $root,
-			'canonical_id' => $canonical_id,
-			'label'        => $label,
-			'type'         => $type,
-			'aliases'      => wp_json_encode( array_values( $aliases ) ),
-			'page_id'      => $page_id,
-			'updated_at'   => $now,
+			'root_slug'     => $root,
+			'canonical_id'  => $canonical_id,
+			'label'         => $label,
+			'type'          => $type,
+			'aliases'       => wp_json_encode( array_values( $aliases ) ),
+			'contributions' => wp_json_encode( $contributions ),
+			'page_id'       => $page_id,
+			'updated_at'    => $now,
 		);
 
 		if ( $existing ) {
@@ -365,12 +374,21 @@ class Intelligence_Wiki_Graph_Store {
 	/**
 	 * Search entities by canonical ID, label, type, or alias within one root.
 	 *
+	 * Matching runs against the read-policy projection of each entity, so a
+	 * label or alias only matches when a page the current principal may read
+	 * contributed it, and entities hidden from the principal are skipped.
+	 * Returned rows are unprojected; output paths still apply
+	 * Intelligence_Wiki_Public_Read_Policy::filter_graph_entities(). Internal
+	 * write-time resolution passes `$readable_only` false to match against
+	 * every stored value.
+	 *
 	 * @param string $root Root slug.
 	 * @param string $query Optional query.
 	 * @param int    $limit Max rows.
+	 * @param bool   $readable_only Whether to match against read-policy projections only.
 	 * @return array<int,array>
 	 */
-	public static function search_entities( string $root, string $query = '', int $limit = 20 ): array {
+	public static function search_entities( string $root, string $query = '', int $limit = 20, bool $readable_only = true ): array {
 		$root = self::normalize_root( $root );
 		if ( '' === $root ) {
 			return array();
@@ -413,9 +431,13 @@ class Intelligence_Wiki_Graph_Store {
 
 		$out = array();
 		foreach ( (array) $rows as $row ) {
-			$entity = Intelligence_Wiki_Graph_Row_Formatter::entity( $row );
+			$entity  = Intelligence_Wiki_Graph_Row_Formatter::entity( $row );
+			$visible = $readable_only ? Intelligence_Wiki_Public_Read_Policy::readable_graph_entity( $entity ) : $entity;
+			if ( null === $visible ) {
+				continue;
+			}
 			if ( $has_query ) {
-				$score = Intelligence_Wiki_Graph_Search::entity_score( $entity, $query );
+				$score = Intelligence_Wiki_Graph_Search::entity_score( $visible, $query );
 				if ( $score <= 0 ) {
 					continue;
 				}
@@ -1115,6 +1137,8 @@ class Intelligence_Wiki_Graph_Store {
 	/**
 	 * Find an entity by canonical ID, label, or alias within one root.
 	 *
+	 * Label and alias lookups only match values the current principal may read.
+	 *
 	 * @param string $root Root slug.
 	 * @param string $identifier Entity identifier.
 	 * @return array|null
@@ -1335,7 +1359,7 @@ class Intelligence_Wiki_Graph_Store {
 			return $endpoint;
 		}
 
-		$matches = self::search_entities( $root, $endpoint, 5 );
+		$matches = self::search_entities( $root, $endpoint, 5, false );
 		foreach ( $matches as $match ) {
 			if ( Intelligence_Wiki_Graph_Entity_Candidates::entity_is_exact_identifier_match( $match, $endpoint ) ) {
 				return (string) $match['canonical_id'];

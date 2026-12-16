@@ -146,7 +146,7 @@ class Intelligence_Wiki_Graph_Extractor {
 			return array_merge( $envelope, $response, array( 'mode' => 'candidate-review' ) );
 		}
 
-		$candidate = self::parse_json_payload( (string) ( $response['content'] ?? '' ) );
+		$candidate = self::scope_candidate_to_pages( self::parse_json_payload( (string) ( $response['content'] ?? '' ) ), $envelope );
 		if ( empty( $candidate['success'] ) ) {
 			$repair = array(
 				'attempted'        => false,
@@ -171,7 +171,7 @@ class Intelligence_Wiki_Graph_Extractor {
 			);
 
 			if ( ! empty( $repair_response['success'] ) ) {
-				$repaired_candidate = self::parse_json_payload( (string) ( $repair_response['content'] ?? '' ) );
+				$repaired_candidate = self::scope_candidate_to_pages( self::parse_json_payload( (string) ( $repair_response['content'] ?? '' ) ), $envelope );
 				if ( ! empty( $repaired_candidate['success'] ) ) {
 					$graph_config = self::graph_config_for_root( (string) $envelope['root'] );
 					if ( ! empty( $input['stage_pending_actions'] ) ) {
@@ -254,7 +254,7 @@ class Intelligence_Wiki_Graph_Extractor {
 			);
 
 			if ( ! empty( $repair_response['success'] ) ) {
-				$repaired_candidate = self::parse_json_payload( (string) ( $repair_response['content'] ?? '' ) );
+				$repaired_candidate = self::scope_candidate_to_pages( self::parse_json_payload( (string) ( $repair_response['content'] ?? '' ) ), $envelope );
 				if ( ! empty( $repaired_candidate['success'] ) ) {
 					$repaired_validation = Intelligence_Wiki_Graph_Schema::validate_extraction(
 						(array) $repaired_candidate['payload'],
@@ -297,6 +297,84 @@ class Intelligence_Wiki_Graph_Extractor {
 					: (string) ( $validation['message'] ?? 'AI graph candidate failed validation.' ),
 			)
 		);
+	}
+
+	/**
+	 * Confine candidate rows to the pages sent in this extraction.
+	 *
+	 * Every entity and relation must name the source page it came from. A
+	 * missing or unknown page ID is resolved to the only page when the
+	 * extraction covered a single page; otherwise the row is dropped, along
+	 * with relations whose endpoint entities were dropped.
+	 *
+	 * @param array $parsed   Parsed candidate envelope from parse_json_payload().
+	 * @param array $envelope Extraction envelope holding the selected pages.
+	 * @return array
+	 */
+	private static function scope_candidate_to_pages( array $parsed, array $envelope ): array {
+		if ( empty( $parsed['success'] ) || ! is_array( $parsed['payload'] ?? null ) ) {
+			return $parsed;
+		}
+
+		$allowed = array();
+		foreach ( (array) ( $envelope['pages'] ?? array() ) as $page ) {
+			$page_id = (int) ( $page['id'] ?? 0 );
+			if ( $page_id > 0 ) {
+				$allowed[ $page_id ] = true;
+			}
+		}
+		$fallback = 1 === count( $allowed ) ? (int) array_key_first( $allowed ) : 0;
+		$scope    = static function ( $row ) use ( $allowed, $fallback ) {
+			if ( ! is_array( $row ) ) {
+				return $row;
+			}
+			$page_id        = is_numeric( $row['page_id'] ?? null ) ? (int) $row['page_id'] : 0;
+			$row['page_id'] = isset( $allowed[ $page_id ] ) ? $page_id : $fallback;
+			return $row['page_id'] > 0 ? $row : null;
+		};
+
+		$payload  = $parsed['payload'];
+		$entities = array();
+		$dropped  = array();
+		foreach ( is_array( $payload['entities'] ?? null ) ? $payload['entities'] : array() as $entity ) {
+			$scoped = $scope( $entity );
+			if ( null === $scoped ) {
+				$dropped[ Intelligence_Wiki_Graph_Store::normalize_id( (string) ( $entity['canonical_id'] ?? $entity['id'] ?? '' ) ) ] = true;
+				continue;
+			}
+			$entities[] = $scoped;
+		}
+		foreach ( $entities as $entity ) {
+			if ( is_array( $entity ) ) {
+				unset( $dropped[ Intelligence_Wiki_Graph_Store::normalize_id( (string) ( $entity['canonical_id'] ?? $entity['id'] ?? '' ) ) ] );
+			}
+		}
+
+		$relations = array();
+		foreach ( is_array( $payload['relations'] ?? null ) ? $payload['relations'] : array() as $relation ) {
+			$scoped = $scope( $relation );
+			if ( null === $scoped ) {
+				continue;
+			}
+			if ( is_array( $scoped ) ) {
+				$subject = Intelligence_Wiki_Graph_Store::normalize_id( (string) ( $scoped['subject'] ?? $scoped['subject_id'] ?? '' ) );
+				$object  = Intelligence_Wiki_Graph_Store::normalize_id( (string) ( $scoped['object_id'] ?? $scoped['object'] ?? '' ) );
+				if ( isset( $dropped[ $subject ] ) || ( 'literal' !== (string) ( $scoped['object_kind'] ?? 'entity' ) && isset( $dropped[ $object ] ) ) ) {
+					continue;
+				}
+			}
+			$relations[] = $scoped;
+		}
+
+		if ( is_array( $payload['entities'] ?? null ) ) {
+			$payload['entities'] = $entities;
+		}
+		if ( is_array( $payload['relations'] ?? null ) ) {
+			$payload['relations'] = $relations;
+		}
+		$parsed['payload'] = $payload;
+
+		return $parsed;
 	}
 
 	/**
@@ -626,6 +704,7 @@ class Intelligence_Wiki_Graph_Extractor {
 			. "- Honor each configured predicate description, type constraint, and evidence rule in prompt.contract.relation_predicates.\n"
 			. "- For predicates declaring allowed_subject_types or allowed_object_types, relation endpoints must use those configured entity types; otherwise omit the relation.\n"
 			. "- Include only explicit facts supported by page text and provenance.\n"
+			. "- Set page_id on every entity and relation to the pages[].id of the page that states it; omit anything you cannot attribute to one listed page.\n"
 			. "- For every relation, include provenance.quote, provenance.evidence_snippet, or provenance.summary with the shortest text that proves the edge.\n"
 			. "- When prompt.contract.decision_graph_profile.enabled is true, extract source-backed decision entities and alignment/tension relationships inside prompt.contract.root.\n"
 			. "- When prompt.contract.relation_metadata defines alignment values, include relation.metadata only for explicit metadata supported by the cited source text.\n"
