@@ -10,6 +10,8 @@
  *     flow wrote, however the target is named (path slug, title +
  *     parent_path); new articles, mounted flows, fixed slugs, and the
  *     opt-out filter keep working;
+ *   - wiki write tools carry the write classification used by pipeline
+ *     opt-in and autonomous-principal tool filters; read tools do not;
  *   - ability entry points reduce titles to plain text.
  *
  *   php tests/wiki/write-target-authorization-smoke.php
@@ -233,7 +235,34 @@ namespace {
 	unset( $GLOBALS['__filters']['intelligence_wiki_upsert_unmounted_owned_updates_only'] );
 
 	// -----------------------------------------------------------------
-	echo "\n[3] ability entry points reduce titles to plain text\n";
+	echo "\n[3] wiki write tools carry the write classification\n";
+	require_once dirname( __DIR__, 2 ) . '/inc/abilities/wiki/class-wiki-tree-ability.php';
+
+	$GLOBALS['__filters']['datamachine_tools'] = array();
+	$write_classes                             = array(
+		'Intelligence_Wiki_Create_Ability',
+		'Intelligence_Wiki_Update_Ability',
+		'Intelligence_Wiki_Move_Ability',
+		'Intelligence_Wiki_Observe_Ability',
+		'Intelligence_Wiki_Upsert_Ability',
+	);
+	foreach ( $write_classes as $class ) {
+		$class::register_tool();
+	}
+	Intelligence_Wiki_Tree_Ability::register_tool();
+	$registry = apply_filters( 'datamachine_tools', array() );
+
+	foreach ( $write_classes as $class ) {
+		$tool       = $class::TOOL_NAME;
+		$definition = $class::get_tool_definition();
+		wpw_assert( ! empty( $registry[ $tool ]['requires_pipeline_opt_in'] ), "{$tool} registry entry requires pipeline opt-in" );
+		wpw_assert( true === ( $definition['mutating'] ?? null ) && ! empty( $definition['requires_pipeline_opt_in'] ), "{$tool} definition is classified as mutating" );
+	}
+	$tree = Intelligence_Wiki_Tree_Ability::get_tool_definition();
+	wpw_assert( empty( $registry['wiki_tree']['requires_pipeline_opt_in'] ) && ! isset( $tree['mutating'] ), 'read tools stay unclassified' );
+
+	// -----------------------------------------------------------------
+	echo "\n[4] ability entry points reduce titles to plain text\n";
 	wta_seed();
 	$r = Intelligence_Wiki_Create_Ability::execute(
 		array(

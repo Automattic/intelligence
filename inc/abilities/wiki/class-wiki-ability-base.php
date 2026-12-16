@@ -233,14 +233,30 @@ abstract class Intelligence_Wiki_Ability_Base {
 		add_filter(
 			'datamachine_tools',
 			static function ( array $tools ): array {
-				$tools[ static::TOOL_NAME ] = array(
+				$entry = array(
 					'_callable' => array( static::class, 'get_tool_definition' ),
 					'modes'     => array( 'pipeline', 'chat' ),
 					'ability'   => static::NAME,
 				);
+				// Wiki write tools are opt-in for pipeline AI steps: a step
+				// must name them (enabled_tools / allow policy) to get them.
+				if ( static::is_write_tool() ) {
+					$entry['requires_pipeline_opt_in'] = true;
+				}
+				$tools[ static::TOOL_NAME ] = $entry;
 				return $tools;
 			}
 		);
+	}
+
+	/**
+	 * Whether this ability changes wiki content (annotations.readonly false).
+	 *
+	 * @return bool
+	 */
+	public static function is_write_tool(): bool {
+		$config = static::config();
+		return false === ( $config['annotations']['readonly'] ?? true );
 	}
 
 	/**
@@ -271,6 +287,13 @@ abstract class Intelligence_Wiki_Ability_Base {
 			$definition['runtime'] = array(
 				'duplicate_policy' => 'repeatable',
 			);
+		}
+
+		// Classify write tools so pipeline opt-in and autonomous-principal
+		// tool filters treat them as write-capable.
+		if ( static::is_write_tool() ) {
+			$definition['mutating']                 = true;
+			$definition['requires_pipeline_opt_in'] = true;
 		}
 
 		if ( ! empty( $tool['required'] ) ) {
