@@ -72,6 +72,10 @@ namespace {
 	}
 
 	class Intelligence_Config {
+		public static function allows_privileged_servers( string $agent_slug = '' ): bool {
+			unset( $agent_slug );
+			return true;
+		}
 		public static function get( string $agent_slug = '' ): array {
 			unset( $agent_slug );
 			return array(

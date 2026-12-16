@@ -137,6 +137,10 @@ if ( isset( $argv[1] ) && '--worker' === $argv[1] ) {
 	$GLOBALS['intelligence_pid_path']      = (string) ( $argv[3] ?? '' );
 
 	class Intelligence_Config {
+		public static function allows_privileged_servers( string $agent_slug = '' ): bool {
+			unset( $agent_slug );
+			return true;
+		}
 		public static function get( string $agent_slug = '' ): array {
 			unset( $agent_slug );
 			$path     = $GLOBALS['intelligence_pid_path'];

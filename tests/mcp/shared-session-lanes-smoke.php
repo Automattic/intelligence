@@ -92,6 +92,10 @@ JS
 	}
 
 	class Intelligence_Config {
+		public static function allows_privileged_servers( string $agent_slug = '' ): bool {
+			unset( $agent_slug );
+			return true;
+		}
 		public static array $server = array();
 
 		public static function get( string $agent_slug = '' ): array {

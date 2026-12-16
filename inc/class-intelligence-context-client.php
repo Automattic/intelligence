@@ -156,7 +156,14 @@ class Intelligence_Context_Client {
 	 */
 	public static function all_server_configs( string $agent_slug = '' ): array {
 		$config  = Intelligence_Config::get( $agent_slug );
-		$servers = $config['context_servers'] ?? array();
+		$servers = is_array( $config['context_servers'] ?? null ) ? $config['context_servers'] : array();
+		$servers = array_filter( $servers, 'is_array' );
+
+		// Stored agent config may not have passed the save-path policy: only
+		// honour process, proxy and auth_provider fields from a trusted author.
+		if ( ! empty( $servers ) && ! Intelligence_Config::allows_privileged_servers( $agent_slug ) ) {
+			$servers = Intelligence_Command_Server_Policy::restrict_untrusted_servers( $servers );
+		}
 
 		$result = array();
 		foreach ( $servers as $key => $server ) {
@@ -725,6 +732,12 @@ class Intelligence_Context_Client {
 					'error'   => 'No context server URL configured. Set url for Streamable HTTP MCP transport.',
 				);
 			}
+		} elseif ( empty( $sc['command'] ) && in_array( 'command', (array) ( $sc['restricted_fields'] ?? array() ), true ) ) {
+			return array(
+				'success'       => false,
+				'error'         => "{$sc['server_label']} connection failed: " . Intelligence_Command_Server_Policy::restricted_server_message(),
+				'failure_class' => 'command_servers_unavailable',
+			);
 		} elseif ( empty( $sc['command'] ) ) {
 			return array(
 				'success' => false,
