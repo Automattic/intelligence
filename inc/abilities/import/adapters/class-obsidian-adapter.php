@@ -345,7 +345,7 @@ class Intelligence_Obsidian_Adapter extends Intelligence_Markdown_Folder_Adapter
 			// No forced tags. The `is_canvas` entity flag + the
 			// `_intelligence_import_canvas_json` post meta written by
 			// apply_post_meta() are the canvas classifier signals —
-			// users shouldn't find a literal "canvas" post_tag term
+			// users shouldn't find a literal "canvas" wiki_tag term
 			// appearing in their site tag cloud after an import.
 			'tags'                 => array(),
 			'attachments'          => array(),
@@ -665,7 +665,7 @@ class Intelligence_Obsidian_Adapter extends Intelligence_Markdown_Folder_Adapter
 	// ==================================================================
 
 	/**
-	 * Extract `post_tag` term slugs from frontmatter (key `tags`) and
+	 * Extract `wiki_tag` term slugs from frontmatter (key `tags`) and
 	 * inline `#tag` syntax in the body. Nested tags like `#parent/child`
 	 * are flattened to `parent-child`. Unique + sorted for stability.
 	 */

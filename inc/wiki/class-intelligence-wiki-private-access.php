@@ -17,9 +17,15 @@
  *   `?rest_route=`, embeds, batch) cannot bypass it, and REST queries drop
  *   wiki posts as a fail-closed second layer.
  * - Wiki posts are not oEmbed-able and are dropped from core sitemaps.
- * - Terms of taxonomies shared with the wiki (category, post_tag) that only
- *   wiki posts use are left out of term lists, term archives, taxonomy
- *   sitemaps, and core term REST routes, and counts exclude wiki posts.
+ * - The wiki taxonomies (wiki_category, wiki_tag; see
+ *   Intelligence_Wiki_Taxonomies) follow the same gate: their REST routes are
+ *   refused, their term archives resolve to a 404, their terms are left out
+ *   of term queries and term search, and they are dropped from sitemaps.
+ * - As defense in depth for sites whose wiki posts still carry core terms
+ *   (before the term migration finishes, or when a filter re-adds a shared
+ *   taxonomy), terms of shared taxonomies (category, post_tag) that only wiki
+ *   posts use are left out of term lists, term archives, taxonomy sitemaps,
+ *   and core term REST routes, and counts exclude wiki posts.
  *
  * Authorized team members get the normal wiki template, with `noindex` robots
  * and no-cache headers so a shared page cache never stores private content.
@@ -85,6 +91,7 @@ class Intelligence_Wiki_Private_Access {
 		add_filter( 'rest_dispatch_request', array( __CLASS__, 'filter_rest_dispatch_request' ), 10, 4 );
 		add_filter( 'is_post_embeddable', array( __CLASS__, 'filter_embeddable' ), 10, 2 );
 		add_filter( 'wp_sitemaps_post_types', array( __CLASS__, 'filter_sitemap_post_types' ) );
+		add_filter( 'wp_sitemaps_taxonomies', array( __CLASS__, 'filter_sitemap_taxonomies' ) );
 		add_filter( 'redirect_canonical', array( __CLASS__, 'filter_redirect_canonical' ), 10, 2 );
 		add_filter( 'old_slug_redirect_post_id', array( __CLASS__, 'filter_old_slug_redirect_post_id' ) );
 		add_filter( 'get_previous_post_where', array( __CLASS__, 'filter_adjacent_post_where' ), 10, 5 );
@@ -231,7 +238,41 @@ class Intelligence_Wiki_Private_Access {
 			return true;
 		}
 
-		return '' !== (string) $query->get( Intelligence_Wiki_Post_Type::POST_TYPE );
+		if ( '' !== (string) $query->get( Intelligence_Wiki_Post_Type::POST_TYPE ) ) {
+			return true;
+		}
+
+		return self::query_targets_wiki_taxonomy( $query );
+	}
+
+	/**
+	 * Whether a query targets a wiki taxonomy (term archive, `?wiki_tag=`,
+	 * `?taxonomy=wiki_tag&term=`, or a tax query on a wiki taxonomy).
+	 *
+	 * @param WP_Query $query Query.
+	 */
+	public static function query_targets_wiki_taxonomy( $query ): bool {
+		$dedicated = self::dedicated_taxonomies();
+		if ( empty( $dedicated ) ) {
+			return false;
+		}
+
+		foreach ( $dedicated as $taxonomy ) {
+			if ( '' !== (string) $query->get( $taxonomy ) ) {
+				return true;
+			}
+		}
+
+		if ( array_intersect( (array) $query->get( 'taxonomy' ), $dedicated ) ) {
+			return true;
+		}
+
+		$tax_query = $query->tax_query ?? null;
+		if ( is_object( $tax_query ) && ! empty( $tax_query->queried_terms ) && array_intersect( array_keys( (array) $tax_query->queried_terms ), $dedicated ) ) {
+			return true;
+		}
+
+		return false;
 	}
 
 	/**
@@ -240,11 +281,16 @@ class Intelligence_Wiki_Private_Access {
 	 * @param WP_Query $query Query.
 	 */
 	public static function filter_main_query( $query ): void {
+		// query_targets_wiki() includes wiki taxonomy archives and term queries.
 		if ( is_admin() || ! $query->is_main_query() || ! self::query_targets_wiki( $query ) ) {
 			return;
 		}
 
 		if ( ! self::should_block() ) {
+			// Core limits term archives to searchable post types; the private wiki is not, so name it explicitly.
+			if ( '' === $query->get( 'post_type' ) && self::query_targets_wiki_taxonomy( $query ) ) {
+				$query->set( 'post_type', Intelligence_Wiki_Post_Type::POST_TYPE );
+			}
 			return;
 		}
 
@@ -307,6 +353,43 @@ class Intelligence_Wiki_Private_Access {
 	}
 
 	/**
+	 * Core REST route prefixes of the wiki taxonomies (for example
+	 * `/wp/v2/wiki-tags`).
+	 *
+	 * @return string[]
+	 */
+	private static function taxonomy_rest_route_prefixes(): array {
+		$prefixes = array();
+		foreach ( self::dedicated_taxonomies() as $taxonomy ) {
+			$object = function_exists( 'get_taxonomy' ) ? get_taxonomy( $taxonomy ) : false;
+			if ( ! $object || empty( $object->show_in_rest ) ) {
+				continue;
+			}
+
+			$namespace  = is_string( $object->rest_namespace ) && '' !== $object->rest_namespace ? $object->rest_namespace : 'wp/v2';
+			$base       = is_string( $object->rest_base ) && '' !== $object->rest_base ? $object->rest_base : $object->name;
+			$prefixes[] = '/' . trim( $namespace, '/' ) . '/' . trim( $base, '/' );
+		}
+
+		return $prefixes;
+	}
+
+	/**
+	 * Whether a route is a wiki taxonomy REST collection or one of its sub-routes.
+	 *
+	 * @param string $route Route (request path or registered pattern).
+	 */
+	private static function route_is_wiki_taxonomy( string $route ): bool {
+		foreach ( self::taxonomy_rest_route_prefixes() as $prefix ) {
+			if ( self::route_is_wiki( $route, $prefix ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
 	 * Whether a route is the wiki REST collection or one of its sub-routes.
 	 *
 	 * Core matches routes case-insensitively, so the comparison does too.
@@ -366,6 +449,10 @@ class Intelligence_Wiki_Private_Access {
 		$prefix = self::rest_route_prefix();
 		$route  = untrailingslashit( (string) $request->get_route() );
 
+		if ( self::route_is_wiki_taxonomy( $route ) && self::should_block() ) {
+			return self::wiki_forbidden_error();
+		}
+
 		if ( ! self::route_is_wiki( $route, $prefix ) ) {
 			return $result;
 		}
@@ -415,6 +502,10 @@ class Intelligence_Wiki_Private_Access {
 			}
 
 			return $result;
+		}
+
+		if ( self::route_is_wiki_taxonomy( (string) $route ) && self::should_block() ) {
+			return self::wiki_forbidden_error();
 		}
 
 		if ( ( $controller instanceof WP_REST_Terms_Controller || $controller instanceof WP_REST_Comments_Controller ) && self::request_targets_hidden_wiki_post( $request->get_param( 'post' ) ) ) {
@@ -667,6 +758,9 @@ class Intelligence_Wiki_Private_Access {
 		if ( ( defined( 'WP_CLI' ) && WP_CLI ) || is_admin() || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
 			return false;
 		}
+		if ( class_exists( 'Intelligence_Wiki_Taxonomies' ) && Intelligence_Wiki_Taxonomies::is_migrating() ) {
+			return false;
+		}
 		if ( self::is_rest_request() && self::$term_rest_depth < 1 ) {
 			return false;
 		}
@@ -675,12 +769,25 @@ class Intelligence_Wiki_Private_Access {
 	}
 
 	/**
-	 * Taxonomies registered for the wiki post type.
+	 * Taxonomies owned by the wiki.
+	 *
+	 * @return string[]
+	 */
+	private static function dedicated_taxonomies(): array {
+		return class_exists( 'Intelligence_Wiki_Taxonomies' ) ? Intelligence_Wiki_Taxonomies::taxonomies() : array();
+	}
+
+	/**
+	 * Taxonomies whose terms wiki posts may share with other content: the core
+	 * taxonomies earlier versions registered on the wiki (until the term
+	 * migration detaches them) and any other taxonomy registered on it.
 	 *
 	 * @return string[]
 	 */
 	private static function wiki_taxonomies(): array {
-		return function_exists( 'get_object_taxonomies' ) ? array_values( (array) get_object_taxonomies( Intelligence_Wiki_Post_Type::POST_TYPE ) ) : array();
+		$registered = function_exists( 'get_object_taxonomies' ) ? (array) get_object_taxonomies( Intelligence_Wiki_Post_Type::POST_TYPE ) : array();
+
+		return array_values( array_diff( array_unique( array_merge( array( 'category', 'post_tag' ), $registered ) ), self::dedicated_taxonomies() ) );
 	}
 
 	/**
@@ -750,6 +857,9 @@ class Intelligence_Wiki_Private_Access {
 	 * @param mixed $term Term.
 	 */
 	private static function is_hidden_term( $term ): bool {
+		if ( $term instanceof WP_Term && in_array( $term->taxonomy, self::dedicated_taxonomies(), true ) ) {
+			return true;
+		}
 		if ( ! $term instanceof WP_Term || ! in_array( $term->taxonomy, self::wiki_taxonomies(), true ) ) {
 			return false;
 		}
@@ -783,6 +893,11 @@ class Intelligence_Wiki_Private_Access {
 	public static function filter_terms_clauses( $clauses, $taxonomies = array(), $args = array() ) {
 		if ( ! is_array( $clauses ) || ! isset( $clauses['where'] ) || ! self::term_filter_active() ) {
 			return $clauses;
+		}
+
+		$dedicated = self::dedicated_taxonomies();
+		if ( ! empty( $dedicated ) && ( empty( $taxonomies ) || array_intersect( (array) $taxonomies, $dedicated ) ) ) {
+			$clauses['where'] .= " AND tt.taxonomy NOT IN ('" . implode( "','", array_map( 'sanitize_key', $dedicated ) ) . "')";
 		}
 
 		$wiki_taxonomies = self::wiki_taxonomies();
@@ -868,5 +983,22 @@ class Intelligence_Wiki_Private_Access {
 		}
 
 		return $post_types;
+	}
+
+	/**
+	 * Keep the private wiki taxonomies out of core sitemaps, even if another
+	 * filter makes them public again.
+	 *
+	 * @param mixed $taxonomies Sitemap taxonomies keyed by name.
+	 * @return mixed
+	 */
+	public static function filter_sitemap_taxonomies( $taxonomies ) {
+		if ( is_array( $taxonomies ) && Intelligence_Wiki_Public_Read_Policy::is_private_wiki() ) {
+			foreach ( self::dedicated_taxonomies() as $taxonomy ) {
+				unset( $taxonomies[ $taxonomy ] );
+			}
+		}
+
+		return $taxonomies;
 	}
 }

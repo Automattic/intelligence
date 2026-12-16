@@ -40,7 +40,7 @@
  *     'parent_path'          => string  // slash-separated parent path ("" = top-level)
  *     'status'               => string  // publish|draft|private — adapter default + frontmatter override
  *     'frontmatter'          => array   // raw YAML frontmatter (merged into post meta)
- *     'tags'                 => array   // list of post_tag term slugs/names (frontmatter + inline #tags)
+ *     'tags'                 => array   // list of wiki_tag term slugs/names (frontmatter + inline #tags)
  *     'attachments'          => array   // [ [ 'local_path'=>..., 'target_filename'=>... ], ... ]
  *     'is_daily_note'        => bool    // route through wiki-observe instead of wiki-upsert
  *     'observed_on'          => string  // YYYY-MM-DD for daily-note routing (optional)

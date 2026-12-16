@@ -43,6 +43,16 @@ final class Intelligence_Config_Values {
 	public const LABEL_MAX_WORDS = 6;
 
 	/**
+	 * Maximum length for a hydration host pattern.
+	 */
+	public const HOST_MAX_LENGTH = 253;
+
+	/**
+	 * Maximum number of hydration host patterns per list.
+	 */
+	public const HOSTS_MAX_COUNT = 100;
+
+	/**
 	 * Return a provider or subscription-type slug, or '' when it is not a valid slug.
 	 *
 	 * @param mixed $value Candidate slug.
@@ -172,6 +182,120 @@ final class Intelligence_Config_Values {
 	public static function display_label( $value, string $fallback = '' ): string {
 		$label = self::label( $value );
 		return '' !== $label ? $label : $fallback;
+	}
+
+	/**
+	 * Return a hydration host pattern, or '' when it is not a valid pattern.
+	 *
+	 * Accepts an exact hostname (`docs.example.com`) or a subdomain wildcard
+	 * (`*.example.com`, which matches subdomains but not the bare domain). A
+	 * wildcard must name at least two labels so it cannot cover a whole TLD.
+	 * Values are lowercased; schemes, ports, paths, and IP literals are not
+	 * accepted.
+	 *
+	 * @param mixed $value Candidate host pattern.
+	 * @return string
+	 */
+	public static function hydration_host( $value ): string {
+		if ( ! is_scalar( $value ) ) {
+			return '';
+		}
+
+		$value = rtrim( strtolower( trim( (string) $value ) ), '.' );
+		if ( '' === $value || strlen( $value ) > self::HOST_MAX_LENGTH ) {
+			return '';
+		}
+
+		$wildcard = str_starts_with( $value, '*.' );
+		$host     = $wildcard ? substr( $value, 2 ) : $value;
+		$label    = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+		if ( 1 !== preg_match( '/^' . $label . '(?:\.' . $label . ')*$/D', $host ) ) {
+			return '';
+		}
+		if ( false !== filter_var( $host, FILTER_VALIDATE_IP ) || 1 === preg_match( '/^[0-9.]+$/D', $host ) ) {
+			return '';
+		}
+		if ( $wildcard && ! str_contains( $host, '.' ) ) {
+			return '';
+		}
+
+		return $value;
+	}
+
+	/**
+	 * Normalize a list of hydration host patterns, dropping invalid entries.
+	 *
+	 * @param mixed $value Candidate list.
+	 * @return string[]
+	 */
+	public static function hydration_host_list( $value ): array {
+		if ( is_string( $value ) ) {
+			$value = preg_split( '/[\s,]+/', $value );
+		}
+		if ( ! is_array( $value ) ) {
+			return array();
+		}
+
+		$hosts = array();
+		foreach ( $value as $candidate ) {
+			$host = self::hydration_host( $candidate );
+			if ( '' !== $host && ! in_array( $host, $hosts, true ) ) {
+				$hosts[] = $host;
+			}
+			if ( count( $hosts ) >= self::HOSTS_MAX_COUNT ) {
+				break;
+			}
+		}
+
+		return $hosts;
+	}
+
+	/**
+	 * Normalize a context server's `hydration_hosts` value.
+	 *
+	 * Two shapes are accepted: a list of host patterns that applies to every
+	 * provider on the server, or a map of provider slug (or `*`) to a list.
+	 *
+	 * @param mixed $value Candidate value.
+	 * @return array<int,string>|array<string,string[]>
+	 */
+	public static function hydration_hosts( $value ): array {
+		if ( ! is_array( $value ) || array() === $value || array_is_list( $value ) ) {
+			return self::hydration_host_list( $value );
+		}
+
+		$map = array();
+		foreach ( $value as $provider => $hosts ) {
+			$provider = '*' === $provider ? '*' : strtolower( self::slug( $provider ) );
+			if ( '' === $provider ) {
+				continue;
+			}
+			$map[ $provider ] = self::hydration_host_list( $hosts );
+		}
+
+		return $map;
+	}
+
+	/**
+	 * Validate the `hydration_hosts` entry of every server in a context_servers map.
+	 *
+	 * Other server keys are returned unchanged.
+	 *
+	 * @param mixed $servers Candidate context_servers map.
+	 * @return array
+	 */
+	public static function context_servers( $servers ): array {
+		if ( ! is_array( $servers ) ) {
+			return array();
+		}
+
+		foreach ( $servers as $key => $server ) {
+			if ( is_array( $server ) && array_key_exists( 'hydration_hosts', $server ) ) {
+				$servers[ $key ]['hydration_hosts'] = self::hydration_hosts( $server['hydration_hosts'] );
+			}
+		}
+
+		return $servers;
 	}
 
 	/**

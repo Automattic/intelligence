@@ -58,8 +58,9 @@ wp intelligence read https://github.com/example-org/example-repo/issues/42
 | `search_provider_aliases` | `{}` | Map user-facing `--in` scopes to provider names. |
 | `auth_url`, `provider_dashboard_url` | — | Links shown when auth is missing. |
 | `server_label` | `Context Server` | Display name. |
+| `hydration_hosts` | host of `url` | Hosts that MCP fetch steps may read full content from for result items. Either a list (`["example.com", "*.example.org"]`) or a map from provider slug (or `*`) to a list. `*.domain` matches subdomains only. IPs, ports, and paths are rejected. Stdio servers hydrate nothing unless this key is set. |
 
-The `intelligence_streamable_http_headers` and `intelligence_bridge_spawn_env` filters let plugins adjust headers and process environment at connect time.
+The `intelligence_streamable_http_headers` and `intelligence_bridge_spawn_env` filters let plugins adjust headers and process environment at connect time. The `intelligence_provider_hydration_hosts` filter adjusts the resolved hydration host list per server and provider.
 
 ## Auth safety
 
@@ -92,9 +93,9 @@ With shell access, Intelligence starts `bin/mcp-bridge.mjs` (Node.js) per server
 
 Intelligence starts and manages the bridge for you; you do not need to run it by hand. Use the `intelligence_bridge_state_dir` filter to move its state directory.
 
-The bridge binds to `127.0.0.1` only. Each bridge generates a random client auth token at launch and records it in an owner-only (`0600`) state file inside a `0700` state directory. Every client must send `{"intelligence_bridge_auth":"<token>"}` as its first line, or the bridge closes the connection before starting an upstream process. Credentials such as `JWT_TOKEN` and `intelligence_bridge_spawn_env` values reach the bridge and the direct stdio fallback through the process environment, never through command-line arguments; the bridge passes them only to upstream MCP processes.
+The bridge binds to `127.0.0.1` only. Each bridge generates a random client auth token at launch and records it in an owner-only (`0600`) state file inside a `0700` state directory. Every client must send `{"intelligence_bridge_auth":"<token>"}` as its first line, or the bridge closes the connection before starting an upstream process. Credentials such as `JWT_TOKEN` and `intelligence_bridge_spawn_env` values, and the configured proxy URLs, reach the bridge as a one-line JSON payload on its stdin (`--child-env-stdin`), never through its command-line arguments or its own environment. The bridge sets them only in each upstream MCP process's spawn environment. The direct stdio fallback sets them only in its child's environment.
 
-The files in `bin/` are command-line entrypoints. They exit under any non-CLI PHP SAPI, and `bin/.htaccess` denies HTTP access on Apache. On other web servers, deny HTTP access to `wp-content/plugins/intelligence/bin/` in the server config.
+The PHP entrypoints in `bin/` (`direct-stdio-launcher`, `retrieval-availability`) have no `.php` extension, so web servers do not hand them to PHP; run them as `php bin/<name>`. They also exit under any non-CLI PHP SAPI, and `bin/.htaccess` denies HTTP access on Apache. Development-only paths (`tests/`, `scripts/`, `.github/`) are `export-ignore`d and do not ship in the release zip.
 
 ## Writing an integration plugin
 

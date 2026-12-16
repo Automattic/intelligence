@@ -58,8 +58,8 @@ foreach ( $expected as $command => $options ) {
 	if ( empty( $options ) ) {
 		continue;
 	}
-	wiki_terms_synopsis_assert( false !== strpos( $sections[0], '{"category":["news"]}' ), "{$command}: missing JSON documentation" );
-	wiki_terms_synopsis_assert( false !== strpos( $sections[0], 'category:news,post_tag:x' ), "{$command}: missing shorthand documentation" );
+	wiki_terms_synopsis_assert( false !== strpos( $sections[0], '{"wiki_category":["news"]}' ), "{$command}: missing JSON documentation" );
+	wiki_terms_synopsis_assert( false !== strpos( $sections[0], 'wiki_category:news,wiki_tag:x' ), "{$command}: missing shorthand documentation" );
 	wiki_terms_synopsis_assert(
 		isset( $sections[1] ) && 1 === preg_match( '/wp intelligence wiki ' . $command . ' .*--terms=/', $sections[1] ),
 		"{$command}: missing terms example"

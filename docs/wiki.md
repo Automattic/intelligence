@@ -70,11 +70,23 @@ The `intelligence_wiki_visibility` option (filterable through the `intelligence_
 | Core REST `/wp/v2/wiki` | Everyone (published) | Same principals as the front end; 401 for everyone else |
 | Core search, core sitemaps, nav-menu picker, oEmbed | Included | Excluded |
 | Wiki feeds, embeds, `?p=&post_type=wiki`, `?wiki=<slug>`, `?post_type=wiki` | Everyone | 404 unless authorized |
+| Wiki taxonomies (`wiki_category`, `wiki_tag`): term archives, `/wp/v2/wiki-categories`, `/wp/v2/wiki-tags`, term search, taxonomy sitemaps | Everyone | Same principals as the front end; 404 or 401 for everyone else, and left out of term queries and sitemaps |
 | Intelligence abilities, REST, MCP, and federated search | Public read policy | Intelligence read capability (or `edit_pages`) |
 
 With `private`, the post type is registered with `public => false`, `exclude_from_search => true`, and `show_in_nav_menus => false`. It stays `publicly_queryable`, so WordPress still parses `/wiki/...` permalinks, and it keeps `show_ui`/`show_in_menu` so the admin menu stays visible. `Intelligence_Wiki_Private_Access` then closes the public paths: unauthorized main queries for the wiki return no rows and resolve to a 404, `/wp/v2/wiki` routes return an authorization error, and the wiki is dropped from core sitemaps and oEmbed. Authorized private views render with the theme's normal wiki templates and blocks, and send `noindex` robots and no-cache headers.
 
 Use `intelligence_private_wiki_viewable` to change who may view the private wiki (it receives the default `read_private_pages` / Intelligence read-cap decision). Use `intelligence_wiki_post_type_args` to adjust registration args.
+
+### Wiki taxonomies
+
+The wiki has its own taxonomies, the hierarchical `wiki_category` and the flat `wiki_tag`, and does not share the site's core `category` and `post_tag`. They follow the wiki visibility like the post type does: with `private` they are not `public` (no sitemaps, nav menus, or tag cloud) but stay queryable and in REST behind the same gate. Use `intelligence_wiki_taxonomy_args` to adjust their registration args. The `terms` input of wiki abilities, REST, and CLI takes `wiki_category` and `wiki_tag`; the older `category` and `post_tag` names map to them.
+
+Earlier versions assigned wiki pages to core categories and tags. A one-time migration copies those assignments to matching wiki terms (same name and slug, category hierarchy preserved), detaches the wiki pages from the core terms, and recounts them. The default category core assigned automatically is detached but not copied. The migration runs in batches on WP-Cron until the `intelligence_wiki_terms_migration_version` option is stored, and can be run or previewed directly:
+
+```bash
+wp intelligence wiki migrate-terms --dry-run
+wp intelligence wiki migrate-terms
+```
 
 After switching visibility, flush permalinks (Settings > Permalinks, or `wp rewrite flush`) if `/wiki/` URLs do not resolve.
 

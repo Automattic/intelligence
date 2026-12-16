@@ -25,6 +25,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 require_once __DIR__ . '/../class-intelligence-conversation-source.php';
 require_once __DIR__ . '/class-intelligence-read-conversation.php';
+require_once __DIR__ . '/class-intelligence-read-host-allowlist.php';
 
 /**
  * Read orchestrator.
@@ -51,6 +52,11 @@ final class Intelligence_Read {
 	 *     @type string   $local_read_policy Optional local read policy. `publish` confines
 	 *                                 local reads to published wiki articles and rejects
 	 *                                 agent memory and conversation refs.
+	 *     @type string[] $allowed_hosts Optional host allowlist (exact hosts or `*.domain`).
+	 *                                 When set, only URL refs on a listed host are read,
+	 *                                 and a read whose resolved URL moves to another host
+	 *                                 must also land on a listed host. See
+	 *                                 Intelligence_Read_Host_Allowlist.
 	 * }
 	 * @return array Single-item envelope or bulk envelope.
 	 */
@@ -79,6 +85,9 @@ final class Intelligence_Read {
 		}
 		if ( ! empty( $opts['local_read_policy'] ) && is_string( $opts['local_read_policy'] ) ) {
 			$read_opts['local_read_policy'] = $opts['local_read_policy'];
+		}
+		if ( array_key_exists( 'allowed_hosts', $opts ) ) {
+			$read_opts['allowed_hosts'] = Intelligence_Config_Values::hydration_host_list( $opts['allowed_hosts'] );
 		}
 
 		$items = array();
@@ -127,6 +136,45 @@ final class Intelligence_Read {
 		if ( null !== $restricted ) {
 			return $restricted;
 		}
+
+		if ( ! isset( $opts['allowed_hosts'] ) ) {
+			return self::dispatch( $ref, $parsed, $opts );
+		}
+
+		// Host-restricted reads: WordPress HTTP requests made while resolving
+		// the ref do not follow redirects, and a resolved URL on another host
+		// must also be on the allowlist.
+		$no_redirects = static function ( $args ) {
+			if ( is_array( $args ) ) {
+				$args['redirection'] = 0;
+			}
+			return $args;
+		};
+		if ( function_exists( 'add_filter' ) ) {
+			add_filter( 'http_request_args', $no_redirects, PHP_INT_MAX );
+		}
+		try {
+			$envelope = self::dispatch( $ref, $parsed, $opts );
+		} finally {
+			if ( function_exists( 'remove_filter' ) ) {
+				remove_filter( 'http_request_args', $no_redirects, PHP_INT_MAX );
+			}
+		}
+
+		return self::resolved_host_error( $ref, $parsed, $envelope, $opts['allowed_hosts'] ) ?? $envelope;
+	}
+
+	/**
+	 * Dispatch a parsed, permitted ref to its lane.
+	 *
+	 * @param string $ref    User-supplied ref.
+	 * @param array  $parsed Parsed ref.
+	 * @param array  $opts   Per-ref options.
+	 * @return array Envelope.
+	 */
+	private static function dispatch( string $ref, array $parsed, array $opts ): array {
+		$source = (string) ( $opts['source'] ?? '' );
+		$kind   = (string) ( $parsed['kind'] ?? '' );
 
 		/**
 		 * Allow integrations to hydrate a parsed ref before built-in lane dispatch.
@@ -198,6 +246,17 @@ final class Intelligence_Read {
 			}
 		}
 
+		if ( isset( $opts['allowed_hosts'] ) && is_array( $opts['allowed_hosts'] ) ) {
+			$url = (string) ( $parsed['url'] ?? '' );
+			if ( '' === $url || ! self::is_valid_remote_url( $url ) || ! Intelligence_Read_Host_Allowlist::url_allowed( $url, $opts['allowed_hosts'] ) ) {
+				return Intelligence_Read_Envelope::error(
+					$ref,
+					'URL host is not on the hydration host list for this provider.',
+					array( 'via' => Intelligence_Read_Envelope::VIA_URL_MATCH )
+				);
+			}
+		}
+
 		if ( 'publish' === ( $opts['local_read_policy'] ?? '' ) ) {
 			if ( $is_conv || ( $is_local && 'memory' === $source ) ) {
 				return Intelligence_Read_Envelope::error(
@@ -209,6 +268,52 @@ final class Intelligence_Read {
 		}
 
 		return null;
+	}
+
+	/**
+	 * Re-check the URL a host-restricted read resolved to.
+	 *
+	 * Providers report the canonical URL they read. When it is on a host
+	 * other than the requested one (a redirect or canonical hop), it must be
+	 * a valid external host on the allowlist too.
+	 *
+	 * @param string   $ref           User-supplied ref.
+	 * @param array    $parsed        Parsed ref.
+	 * @param array    $envelope      Read envelope.
+	 * @param string[] $allowed_hosts Host patterns.
+	 * @return array|null Error envelope when the resolved host is not allowed, null otherwise.
+	 */
+	private static function resolved_host_error( string $ref, array $parsed, array $envelope, array $allowed_hosts ): ?array {
+		if ( empty( $envelope['success'] ) ) {
+			return null;
+		}
+
+		$resolved = is_array( $envelope['resolved'] ?? null ) ? (string) ( $envelope['resolved']['url'] ?? '' ) : '';
+		if ( '' === $resolved ) {
+			$resolved = is_string( $envelope['url'] ?? null ) ? $envelope['url'] : '';
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Host smoke fallback when WordPress is not loaded.
+		$resolved_parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( $resolved ) : parse_url( $resolved );
+		if ( '' === $resolved || ( is_array( $resolved_parts ) && empty( $resolved_parts['host'] ) && empty( $resolved_parts['scheme'] ) ) ) {
+			// No URL, or a relative path on the requested host.
+			return null;
+		}
+
+		$requested_host = Intelligence_Read_Host_Allowlist::url_host( (string) ( $parsed['url'] ?? '' ) );
+		$resolved_host  = Intelligence_Read_Host_Allowlist::url_host( $resolved );
+		if ( '' !== $resolved_host && $resolved_host === $requested_host ) {
+			return null;
+		}
+
+		if ( '' !== $resolved_host && self::is_valid_remote_url( $resolved ) && Intelligence_Read_Host_Allowlist::host_allowed( $resolved_host, $allowed_hosts ) ) {
+			return null;
+		}
+
+		return Intelligence_Read_Envelope::error(
+			$ref,
+			'Resolved URL host is not on the hydration host list for this provider.',
+			array( 'via' => Intelligence_Read_Envelope::VIA_URL_MATCH )
+		);
 	}
 
 	/**

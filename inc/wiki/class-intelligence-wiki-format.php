@@ -488,9 +488,13 @@ class Intelligence_Wiki_Format {
 		$can_convert = class_exists( '\DataMachine\Core\Content\ContentFormat' );
 		$context     = $request->get_param( 'context' ) ?? 'view';
 
-		if ( $can_convert && 'edit' === $context && ! empty( $data['content']['raw'] ) ) {
+		if ( 'edit' === $context && ! empty( $data['content']['raw'] ) ) {
 			$raw = (string) $data['content']['raw'];
-			if ( ! self::contains_serialized_blocks( $raw ) ) {
+			// Unconverted raw content still passes the stored-content
+			// allowlist, so rows written before write-time sanitising are
+			// not handed to the editor as-is.
+			$data['content']['raw'] = self::sanitize_markdown( $raw );
+			if ( $can_convert && ! self::contains_serialized_blocks( $raw ) ) {
 				$converted = \DataMachine\Core\Content\ContentFormat::convert( $raw, 'markdown', 'html' );
 				if ( ! $converted instanceof WP_Error ) {
 					$data['content']['raw'] = wp_kses_post( (string) $converted );

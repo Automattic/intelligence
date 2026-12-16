@@ -102,8 +102,8 @@ class Intelligence_Wiki_Post_Type {
 				'custom-fields',
 				'excerpt',
 			),
-			// Shared with posts; Intelligence_Wiki_Private_Access keeps wiki-only terms and wiki counts out of public term surfaces.
-			'taxonomies'          => array( 'category', 'post_tag' ),
+			// Wiki-owned taxonomies (see Intelligence_Wiki_Taxonomies); the wiki does not share core category/post_tag.
+			'taxonomies'          => class_exists( 'Intelligence_Wiki_Taxonomies' ) ? Intelligence_Wiki_Taxonomies::taxonomies() : array(),
 			'menu_icon'           => 'dashicons-book-alt',
 			'menu_position'       => 25,
 			'has_archive'         => true,
@@ -129,5 +129,9 @@ class Intelligence_Wiki_Post_Type {
 		}
 
 		register_post_type( self::POST_TYPE, $args );
+
+		if ( class_exists( 'Intelligence_Wiki_Taxonomies' ) ) {
+			Intelligence_Wiki_Taxonomies::register_taxonomies();
+		}
 	}
 }

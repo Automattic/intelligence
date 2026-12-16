@@ -15,6 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-intelligence-cli-output.php';
 require_once __DIR__ . '/class-intelligence-wiki-cli-input-resolver.php';
 require_once __DIR__ . '/class-intelligence-wiki-cli-extended-commands.php';
 require_once dirname( __DIR__ ) . '/wiki/class-intelligence-wiki-roots.php';
@@ -44,7 +45,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *   Pass "private" to create a private/personal article.
 	 *
 	 * [--terms=<terms>]
-	 * : Terms to assign as JSON {"category":["news"]} or shorthand category:news,post_tag:x.
+	 * : Terms to assign as JSON {"wiki_category":["news"]} or shorthand wiki_category:news,wiki_tag:x.
 	 *   Values may be term slugs or IDs.
 	 *
 	 * [--terms_mode=<mode>]
@@ -69,7 +70,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     wp intelligence wiki create "Event" --parent=events --terms='{"category":["news"]}' --create_missing_terms
+	 *     wp intelligence wiki create "Event" --parent=events --terms='{"wiki_category":["news"]}' --create_missing_terms
 	 *     wp intelligence wiki create "Shared Wikis via Git" --parent=projects/architecture
 	 *     wp intelligence wiki create "WooPayments Disputes" --parent=woocommerce --file=disputes.md
 	 *     wp intelligence wiki create "Personal Note" --status=private --parent=notes --allow-unregistered-root
@@ -239,7 +240,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *   content.
 	 *
 	 * [--terms=<terms>]
-	 * : Terms to assign as JSON {"category":["news"]} or shorthand category:news,post_tag:x.
+	 * : Terms to assign as JSON {"wiki_category":["news"]} or shorthand wiki_category:news,wiki_tag:x.
 	 *   Values may be term slugs or IDs.
 	 *
 	 * [--terms_mode=<mode>]
@@ -265,7 +266,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     wp intelligence wiki update events/event --title="Event" --terms='category:news,post_tag:x' --terms_mode=merge
+	 *     wp intelligence wiki update events/event --title="Event" --terms='wiki_category:news,wiki_tag:x' --terms_mode=merge
 	 *     wp intelligence wiki update jane-requirements --file=updated.md
 	 *     wp intelligence wiki update 12 --title="Jane's Requirements (Updated)"
 	 *     wp intelligence wiki update release-notes --status=publish
@@ -679,7 +680,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 * ---
 	 *
 	 * [--terms=<terms>]
-	 * : Filter by terms as JSON {"category":["news"]} or shorthand category:news,post_tag:x.
+	 * : Filter by terms as JSON {"wiki_category":["news"]} or shorthand wiki_category:news,wiki_tag:x.
 	 *   Values may be term slugs or IDs.
 	 *
 	 * [--format=<format>]
@@ -694,7 +695,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     wp intelligence wiki list --terms='{"category":["news"]}'
+	 *     wp intelligence wiki list --terms='{"wiki_category":["news"]}'
 	 *
 	 *     # Most recent 20 articles across the whole wiki
 	 *     wp intelligence wiki list
@@ -878,7 +879,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *   narrow the search.
 	 *
 	 * [--terms=<terms>]
-	 * : Filter by terms as JSON {"category":["news"]} or shorthand category:news,post_tag:x.
+	 * : Filter by terms as JSON {"wiki_category":["news"]} or shorthand wiki_category:news,wiki_tag:x.
 	 *   Values may be term slugs or IDs.
 	 *
 	 * [--format=<format>]
@@ -892,7 +893,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     wp intelligence wiki search "event" --terms='category:news,post_tag:x'
+	 *     wp intelligence wiki search "event" --terms='wiki_category:news,wiki_tag:x'
 	 *     wp intelligence wiki search "git sync"
 	 *     wp intelligence wiki search "jane" --limit=5
 	 *     wp intelligence wiki search "release" --status=publish
@@ -1117,7 +1118,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *   the existing status alone on update unless explicitly passed.
 	 *
 	 * [--terms=<terms>]
-	 * : Terms to assign as JSON {"category":["news"]} or shorthand category:news,post_tag:x.
+	 * : Terms to assign as JSON {"wiki_category":["news"]} or shorthand wiki_category:news,wiki_tag:x.
 	 *   Values may be term slugs or IDs.
 	 *
 	 * [--terms_mode=<mode>]
@@ -1148,7 +1149,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     wp intelligence wiki upsert "Event" --parent=events --content="Details" --terms='category:news,post_tag:x' --terms_mode=merge --create_missing_terms
+	 *     wp intelligence wiki upsert "Event" --parent=events --content="Details" --terms='wiki_category:news,wiki_tag:x' --terms_mode=merge --create_missing_terms
 	 *
 	 *     # First run creates, second run with same content is no_change,
 	 *     # third run with different content updates.
@@ -1425,6 +1426,74 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 		}
 
 		return $message . sprintf( ' The write outcome is unknown; run `wp intelligence wiki read %s --format=json` and verify the intended change before retrying.', escapeshellarg( $slug ) );
+	}
+
+	/**
+	 * Apply the wiki content allowlist to stored wiki pages and revisions.
+	 *
+	 * Runs the same sanitiser as the wiki write filter over existing
+	 * post_content, in batches. Unchanged rows are skipped and changed rows
+	 * keep their modified date. A completed run marks the background backfill
+	 * as done.
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--dry-run]
+	 * : Report which rows would change without writing.
+	 *
+	 * [--batch-size=<n>]
+	 * : Rows per batch (1-1000).
+	 * ---
+	 * default: 100
+	 * ---
+	 *
+	 * [--format=<format>]
+	 * : Output format.
+	 * ---
+	 * default: text
+	 * options:
+	 *   - text
+	 *   - json
+	 * ---
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp intelligence wiki sanitize-content --dry-run
+	 *     wp intelligence wiki sanitize-content --batch-size=500
+	 *
+	 * @subcommand sanitize-content
+	 * @param array $args       Positional arguments.
+	 * @param array $assoc_args Named arguments.
+	 */
+	public function sanitize_content( $args, $assoc_args ) {
+		unset( $args );
+
+		if ( ! class_exists( 'Intelligence_Wiki_Content_Backfill' ) ) {
+			WP_CLI::error( 'Wiki content backfill is unavailable.' );
+			return;
+		}
+
+		$dry_run    = ! empty( $assoc_args['dry-run'] );
+		$batch_size = max( 1, min( Intelligence_Wiki_Content_Backfill::MAX_BATCH_SIZE, (int) ( $assoc_args['batch-size'] ?? Intelligence_Wiki_Content_Backfill::DEFAULT_BATCH_SIZE ) ) );
+		$format     = $assoc_args['format'] ?? 'text';
+		$progress   = static function ( array $report ): void {
+			Intelligence_CLI_Output::progress( sprintf( 'Batch through ID %d: scanned %d, changed %d.', $report['last_id'], $report['scanned'], $report['changed'] ) );
+		};
+
+		$totals            = Intelligence_Wiki_Content_Backfill::run_all( $batch_size, $dry_run, $progress );
+		$totals['dry_run'] = $dry_run;
+
+		if ( 'json' === $format ) {
+			WP_CLI::log( (string) Intelligence_CLI_Output::encode_json( $totals ) );
+			return;
+		}
+
+		if ( $dry_run ) {
+			WP_CLI::success( sprintf( 'Dry run: %d of %d row(s) would change.', $totals['changed'], $totals['scanned'] ) );
+			return;
+		}
+
+		WP_CLI::success( sprintf( 'Sanitised %d of %d row(s) (%d changed).', $totals['updated'], $totals['scanned'], $totals['changed'] ) );
 	}
 
 	/**

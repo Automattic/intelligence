@@ -40,7 +40,7 @@ class Intelligence_Managed_Stdio_Transport extends StdioTransport {
 				$this->group_state_file = $state_file;
 				parent::__construct(
 					PHP_BINARY,
-					array_merge( array( dirname( __DIR__ ) . '/bin/direct-stdio-launcher.php', $state_file, $command ), $args ),
+					array_merge( array( dirname( __DIR__ ) . '/bin/direct-stdio-launcher', $state_file, $command ), $args ),
 					$env
 				);
 				return;

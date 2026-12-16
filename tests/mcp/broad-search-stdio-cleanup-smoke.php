@@ -16,7 +16,7 @@ namespace Automattic\PhpMcpClient\Transport {
 		private string $test_group_state_file = '';
 
 		public function __construct( string $command, array $args = array() ) {
-			if ( isset( $args[0], $args[1], $args[2] ) && str_ends_with( (string) $args[0], '/direct-stdio-launcher.php' ) ) {
+			if ( isset( $args[0], $args[1], $args[2] ) && str_ends_with( (string) $args[0], '/bin/direct-stdio-launcher' ) ) {
 				$this->test_group_state_file = (string) $args[1];
 				$this->command               = (string) $args[2];
 				$this->args                  = array_slice( $args, 3 );

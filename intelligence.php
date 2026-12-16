@@ -70,6 +70,11 @@ function intelligence_bootstrap(): void {
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-post-type.php';
 	Intelligence_Wiki_Post_Type::register();
 
+	// Wiki taxonomies — wiki_category/wiki_tag, registered with the post type,
+	// plus the one-time migration off the shared core category/post_tag.
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-taxonomies.php';
+	Intelligence_Wiki_Taxonomies::register();
+
 	// Wiki root metadata — filter-backed conventions for top-level scopes.
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-roots.php';
 
@@ -120,6 +125,11 @@ function intelligence_bootstrap(): void {
 	// markdown; Data Machine owns the generic conversion substrate.
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-format.php';
 	Intelligence_Wiki_Format::register();
+
+	// One-time, batched pass that applies the same content allowlist to
+	// wiki pages and revisions stored before write-time sanitising.
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-content-backfill.php';
+	Intelligence_Wiki_Content_Backfill::register();
 
 	// Wiki render blocks — generic server-rendered wiki data surfaces for themes.
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-template.php';

@@ -326,7 +326,7 @@ class Intelligence_Wiki_Helpers {
 		$properties = array(
 			'terms' => array(
 				'type'                 => 'object',
-				'description'          => 'Registered wiki taxonomy names mapped to lists of term slugs or IDs.',
+				'description'          => 'Registered wiki taxonomy names (for example wiki_category, wiki_tag) mapped to lists of term slugs or IDs.',
 				'additionalProperties' => array(
 					'type'  => 'array',
 					'items' => array( 'type' => array( 'string', 'integer' ) ),
@@ -371,6 +371,10 @@ class Intelligence_Wiki_Helpers {
 		}
 		$result = array();
 		foreach ( $raw as $taxonomy => $values ) {
+			// Earlier versions shared core category/post_tag with the wiki; accept those names for the wiki taxonomies.
+			if ( is_string( $taxonomy ) && class_exists( 'Intelligence_Wiki_Taxonomies' ) && ! is_object_in_taxonomy( 'wiki', $taxonomy ) ) {
+				$taxonomy = Intelligence_Wiki_Taxonomies::resolve_taxonomy( $taxonomy );
+			}
 			if ( ! is_string( $taxonomy ) || ! is_object_in_taxonomy( 'wiki', $taxonomy ) ) {
 				return new \WP_Error( 'invalid_taxonomy', 'Taxonomy is not registered on wiki: ' . $taxonomy );
 			}
@@ -1345,10 +1349,26 @@ class Intelligence_Wiki_Helpers {
 	}
 
 	/**
+	 * Apply the wiki content allowlist to stored post_content for output.
+	 *
+	 * Uses the same sanitiser as the wiki write filter, so content stored
+	 * before write-time sanitising is filtered the same way on read.
+	 *
+	 * @param string $post_content Stored markdown.
+	 * @return string
+	 */
+	public static function stored_content( string $post_content ): string {
+		return class_exists( 'Intelligence_Wiki_Format' )
+			? Intelligence_Wiki_Format::sanitize_markdown( $post_content )
+			: $post_content;
+	}
+
+	/**
 	 * Convert wiki post_content to readable plain text for search snippets.
 	 *
 	 * Wiki post_content is markdown (see `Intelligence_Wiki_Format`). Strips tags
-	 * and normalizes whitespace for snippet extraction.
+	 * and normalizes whitespace for snippet extraction. Text that decodes back
+	 * into markup is passed through the wiki content allowlist.
 	 *
 	 * @param string $post_content Markdown post content.
 	 * @return string Plain text suitable for snippet extraction.
@@ -1359,7 +1379,7 @@ class Intelligence_Wiki_Helpers {
 		}
 
 		$text = wp_strip_all_tags( $post_content );
-		$text = html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$text = self::stored_content( html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
 
 		return trim( (string) preg_replace( '/\s+/', ' ', $text ) );
 	}

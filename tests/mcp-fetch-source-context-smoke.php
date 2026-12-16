@@ -222,7 +222,12 @@ namespace {
 		'search',
 		new DataMachine\Core\ExecutionContext( 6 ),
 		'wordpress-core-wiki',
-		'example'
+		'example',
+		'',
+		array(
+			'url'             => 'https://mcp.example.test/mcp',
+			'hydration_hosts' => array( 'example.com' ),
+		)
 	);
 	intel_source_context_assert( 'Full hydrated body from scoped read.' === $hydrated_result['items'][0]['content'], 'search hit hydration replaces snippets with full source body' );
 	intel_source_context_assert( 'wordpress-core-wiki' === ( Intelligence_Read::$calls[0]['agent_slug'] ?? '' ), 'search hit hydration passes scoped agent slug to read resolver' );

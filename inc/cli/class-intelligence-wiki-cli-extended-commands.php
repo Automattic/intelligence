@@ -67,7 +67,7 @@ abstract class Intelligence_Wiki_Cli_Extended_Commands {
 	 * : Max events returned.
 	 *
 	 * [--terms=<terms>]
-	 * : Filter by terms as JSON {"category":["news"]} or shorthand category:news,post_tag:x.
+	 * : Filter by terms as JSON {"wiki_category":["news"]} or shorthand wiki_category:news,wiki_tag:x.
 	 *   Values may be term slugs or IDs.
 	 *
 	 * [--status=<status>]
@@ -84,7 +84,7 @@ abstract class Intelligence_Wiki_Cli_Extended_Commands {
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     wp intelligence wiki chronology --since=7d --terms='{"category":["news"]}'
+	 *     wp intelligence wiki chronology --since=7d --terms='{"wiki_category":["news"]}'
 	 *
 	 * @param array $args       Positional arguments.
 	 * @param array $assoc_args Named arguments.
@@ -302,6 +302,60 @@ abstract class Intelligence_Wiki_Cli_Extended_Commands {
 				) );
 			}
 		}
+	}
+
+	/**
+	 * Move wiki category/tag assignments from core terms to the wiki taxonomies.
+	 *
+	 * Copies each wiki post's `category` and `post_tag` assignments to the
+	 * matching `wiki_category` and `wiki_tag` terms (same name and slug,
+	 * category hierarchy preserved), detaches the wiki post from the core
+	 * terms, and recounts them. Safe to run more than once. The same migration
+	 * also runs automatically in batches on WP-Cron.
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--dry-run]
+	 * : Report what would change without writing.
+	 *
+	 * [--batch-size=<number>]
+	 * : Wiki posts per batch.
+	 * ---
+	 * default: 50
+	 * ---
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp intelligence wiki migrate-terms --dry-run
+	 *     wp intelligence wiki migrate-terms
+	 *
+	 * @subcommand migrate-terms
+	 *
+	 * @param array $args       Positional arguments.
+	 * @param array $assoc_args Named arguments.
+	 */
+	public function migrate_terms( $args, $assoc_args ) {
+		unset( $args );
+		if ( ! class_exists( 'Intelligence_Wiki_Taxonomies' ) ) {
+			WP_CLI::error( 'Wiki taxonomies are not loaded.' );
+			return;
+		}
+
+		$dry_run = ! empty( $assoc_args['dry-run'] );
+		$result  = Intelligence_Wiki_Taxonomies::migrate_all( $dry_run, max( 1, (int) ( $assoc_args['batch-size'] ?? Intelligence_Wiki_Taxonomies::BATCH_SIZE ) ) );
+
+		WP_CLI::log( sprintf( '  Wiki posts:        %d', $result['posts'] ) );
+		WP_CLI::log( sprintf( '  Term assignments:  %d', $result['assignments'] ) );
+		WP_CLI::log( sprintf( '  New wiki terms:    %d', $result['created_terms'] ) );
+		WP_CLI::log( sprintf( '  Core links:        %d', $result['detached'] ) );
+		WP_CLI::log( sprintf( '  Core terms recount: %d', $result['recounted'] ) );
+
+		if ( $dry_run ) {
+			WP_CLI::success( 'Dry run: no wiki posts or terms were modified.' );
+			return;
+		}
+
+		WP_CLI::success( 'Wiki term migration complete.' );
 	}
 
 	/**
