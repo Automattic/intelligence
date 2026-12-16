@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.5] - 2026-12-16
+
+### Fixed
+- gate command servers, restrict transports and agent access, enforce wiki read policy on core surfaces and confine wiki writes
+
 ## [1.1.4] - 2026-12-16
 
 ### Fixed

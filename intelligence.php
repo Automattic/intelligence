@@ -3,7 +3,7 @@
  * Plugin Name: Intelligence
  * Plugin URI: https://github.com/Automattic/intelligence
  * Description: Agent-maintained wiki and federated search across your knowledge sources, native to WordPress. Abilities surface as MCP tools, CLI commands, REST endpoints, and chat tools.
- * Version: 1.1.4
+ * Version: 1.1.5
  * Author: Chris Huber
  * Author URI: https://automattic.com
  * License: GPL v2 or later
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'INTELLIGENCE_VERSION', '1.1.4' );
+define( 'INTELLIGENCE_VERSION', '1.1.5' );
 define( 'INTELLIGENCE_PLUGIN_FILE', __FILE__ );
 define( 'INTELLIGENCE_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 
