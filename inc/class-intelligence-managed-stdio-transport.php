@@ -25,21 +25,29 @@ class Intelligence_Managed_Stdio_Transport extends StdioTransport {
 	private const CLEANUP_DEADLOCK_TIMEOUT_SECONDS = 10.0;
 	private const CLEANUP_GRACE_TIMEOUT_SECONDS    = 0.1;
 
-	/** Wrap direct commands in a process-session launcher when POSIX control is available. */
-	public function __construct( string $command, array $args = array() ) {
+	/**
+	 * Wrap direct commands in a process-session launcher when POSIX control is available.
+	 *
+	 * @param string     $command Server command.
+	 * @param array      $args    Server arguments.
+	 * @param array|null $env     Complete child environment, or null to inherit.
+	 *                            Credentials go here, never into `$args`.
+	 */
+	public function __construct( string $command, array $args = array(), ?array $env = null ) {
 		if ( function_exists( 'posix_setsid' ) && function_exists( 'pcntl_exec' ) ) {
 			$state_file = tempnam( sys_get_temp_dir(), 'intelligence-stdio-' );
 			if ( is_string( $state_file ) ) {
 				$this->group_state_file = $state_file;
 				parent::__construct(
 					PHP_BINARY,
-					array_merge( array( dirname( __DIR__ ) . '/bin/direct-stdio-launcher.php', $state_file, $command ), $args )
+					array_merge( array( dirname( __DIR__ ) . '/bin/direct-stdio-launcher.php', $state_file, $command ), $args ),
+					$env
 				);
 				return;
 			}
 		}
 
-		parent::__construct( $command, $args );
+		parent::__construct( $command, $args, $env );
 	}
 
 	/** Set the absolute request deadline that caps the cleanup watchdog. */

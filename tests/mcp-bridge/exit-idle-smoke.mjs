@@ -19,6 +19,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import os from 'os';
+import { connectBridge, trackBridgeState } from './bridge-client.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BRIDGE = join(__dirname, '..', '..', 'bin', 'mcp-bridge.mjs');
@@ -66,13 +67,14 @@ function bootBridge(stateDir, exitIdle) {
 
 function openClient(port) {
 	return new Promise((resolve, reject) => {
-		const sock = net.createConnection({ host: '127.0.0.1', port }, () => resolve(sock));
+		const sock = connectBridge(port, () => resolve(sock));
 		sock.on('error', reject);
 	});
 }
 
 async function run() {
 	const stateDir = mkdtempSync(join(os.tmpdir(), 'intelligence-exit-idle-'));
+	trackBridgeState(stateDir);
 	const bridges = [];
 	try {
 		console.log('[1] a bridge with no client exits after the window');

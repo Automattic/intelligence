@@ -30,6 +30,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs';
 import os from 'os';
+import { connectBridge, trackBridgeState } from './bridge-client.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BRIDGE = join(__dirname, '..', '..', 'bin', 'mcp-bridge.mjs');
@@ -113,7 +114,7 @@ function session(port, clientName = 'smoke') {
 	return new Promise((resolve, reject) => {
 		const startedAt = Date.now();
 		const out = { initMs: 0, initId: null, call: null };
-		const sock = net.createConnection({ host: '127.0.0.1', port });
+		const sock = connectBridge(port);
 		const send = message => sock.write(JSON.stringify(message) + '\n');
 		let buffer = '';
 		sock.on('data', chunk => {
@@ -149,7 +150,7 @@ function releasingSession(port, leave) {
 	return new Promise((resolve, reject) => {
 		const startedAt = Date.now();
 		const out = { initMs: 0, pid: 0 };
-		const sock = net.createConnection({ host: '127.0.0.1', port });
+		const sock = connectBridge(port);
 		const send = message => sock.write(JSON.stringify(message) + '\n');
 		let buffer = '';
 		sock.on('data', chunk => {
@@ -212,6 +213,7 @@ async function run() {
 	const bridges = [];
 	const tempDir = () => {
 		const dir = mkdtempSync(join(os.tmpdir(), 'intelligence-warm-pool-'));
+		trackBridgeState(dir);
 		dirs.push(dir);
 		return dir;
 	};

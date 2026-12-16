@@ -15,6 +15,7 @@ import { existsSync, mkdtempSync, rmSync } from 'fs';
 import os from 'os';
 import { delimiter, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { connectBridge, trackBridgeState } from './bridge-client.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BRIDGE = join(__dirname, '..', '..', 'bin', 'mcp-bridge.mjs');
@@ -73,7 +74,7 @@ function bootBridge(stateDir) {
 
 function readOneChunk(port) {
 	return new Promise((resolve, reject) => {
-		const sock = net.createConnection({ host: '127.0.0.1', port });
+		const sock = connectBridge(port);
 		let buf = '';
 		const timer = setTimeout(() => {
 			sock.destroy();
@@ -102,6 +103,7 @@ async function run() {
 	}
 
 	const stateDir = mkdtempSync(join(os.tmpdir(), 'mcp-bridge-path-'));
+	trackBridgeState(stateDir);
 	let bridge;
 
 	try {

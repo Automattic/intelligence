@@ -101,6 +101,10 @@ try {
 
 		$socket = @stream_socket_client( "tcp://127.0.0.1:{$port}", $errno, $errstr, 1.0 );
 		$assert( is_resource( $socket ), 'bridge socket accepts a client before interruption', $errstr );
+		if ( is_resource( $socket ) ) {
+			$bridge_state = json_decode( (string) @file_get_contents( $state_file ), true );
+			fwrite( $socket, json_encode( array( 'intelligence_bridge_auth' => (string) ( $bridge_state['authToken'] ?? '' ) ) ) . "\n" );
+		}
 		for ( $wait = 0; $wait < 50 && $upstream_pid < 1; $wait++ ) {
 			$children = trim( (string) shell_exec( 'pgrep -P ' . $bridge_pid . ' 2>/dev/null' ) );
 			$upstream_pid = (int) strtok( $children, "\n" );

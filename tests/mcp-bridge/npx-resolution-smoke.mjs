@@ -25,6 +25,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import os from 'os';
+import { connectBridge, trackBridgeState } from './bridge-client.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BRIDGE = join(__dirname, '..', '..', 'bin', 'mcp-bridge.mjs');
@@ -103,6 +104,7 @@ if (argv[i] === '-p') {
 function makeFixture() {
 	// Real path: macOS tmpdir is a /var -> /private/var symlink.
 	const root = realpathSync(mkdtempSync(join(os.tmpdir(), 'mcp-bridge-npx-')));
+	trackBridgeState(join(root, 'state'));
 	const pkg = join(root, 'cache', 'node_modules', 'fake-mcp');
 	mkdirSync(join(pkg, 'dist'), { recursive: true });
 	mkdirSync(join(root, 'cache', 'node_modules', '.bin'), { recursive: true });
@@ -142,7 +144,7 @@ function bootBridge(root, env = {}) {
 /** Initialize, then ask the upstream how it was launched. */
 function session(port) {
 	return new Promise((resolve, reject) => {
-		const sock = net.createConnection({ host: '127.0.0.1', port });
+		const sock = connectBridge(port);
 		let buf = '';
 		const timer = setTimeout(() => { sock.destroy(); reject(new Error(`session timed out; got ${JSON.stringify(buf)}`)); }, 15000);
 		sock.on('connect', () => {

@@ -9,6 +9,11 @@
  *   php bin/retrieval-availability.php --wordpress-path=/path/to/wordpress [--format=json|text] [--wp-command='studio wp']
  */
 
+// Refuse every non-CLI SAPI before reading any request-derived argv.
+if ( 'cli' !== PHP_SAPI ) {
+	exit( 1 );
+}
+
 require_once dirname( __DIR__ ) . '/inc/standalone/class-intelligence-retrieval-availability.php';
 
 // phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations_fwrite,WordPress.WP.AlternativeFunctions.json_encode_json_encode -- This standalone bootstrap runs without WordPress APIs; direct CLI streams and native JSON encoding are required.

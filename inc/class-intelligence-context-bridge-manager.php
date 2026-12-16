@@ -85,11 +85,11 @@ class Intelligence_Context_Bridge_Manager {
 	 *
 	 * @param array  $sc         Server config.
 	 * @param string $cache_key  Server key for the state file.
-	 * @param string $env_prefix Shell-ready env prefix.
+	 * @param array  $env        Env vars for the upstream servers (name => value).
 	 * @param float  $timeout    Remaining request budget in seconds; zero is unbounded.
-	 * @return array|null Bridge state (pid/port) on success, null on failure.
+	 * @return array|null Bridge state (pid/port/authToken) on success, null on failure.
 	 */
-	public static function start_bridge( array $sc, string $cache_key, string $env_prefix = '', float $timeout = 0.0, bool $lock_held = false ): ?array {
+	public static function start_bridge( array $sc, string $cache_key, array $env = array(), float $timeout = 0.0, bool $lock_held = false ): ?array {
 		$started_at = microtime( true );
 		if ( ! self::has_process_runtime() ) {
 			self::cli_log( '  Bridge unavailable on this host (no coding agent runtime or shell access).' );
@@ -130,7 +130,7 @@ class Intelligence_Context_Bridge_Manager {
 		$max_wait = self::clamp_wait( (float) $max_wait, $timeout, $started_at );
 
 		$lock_dir = "{$bridge_dir}/mcp-bridge-{$cache_key}.lock";
-		shell_exec( 'mkdir -p ' . escapeshellarg( $bridge_dir ) );
+		shell_exec( 'mkdir -p -m 700 ' . escapeshellarg( $bridge_dir ) );
 
 		$owns_lock = false;
 		$have_lock = $lock_held;
@@ -207,17 +207,15 @@ class Intelligence_Context_Bridge_Manager {
 				$args[] = '--http-proxy=' . escapeshellarg( $sc['proxy']['HTTP_PROXY'] );
 			}
 
-			$node_cmd = 'node ' . implode( ' ', $args );
-			$cmd      = '' === $env_prefix
-				? $node_cmd
-				: '/usr/bin/env ' . $env_prefix . $node_cmd;
-
 			$startup_log = "{$bridge_dir}/mcp-bridge-{$cache_key}.startup.log";
 
-			shell_exec(
-				'nohup ' . self::without_inherited_descriptors( $cmd )
+			// Credentials travel only in the child environment, never in argv.
+			// umask 077 keeps the startup log and bridge state owner-only.
+			self::spawn_detached(
+				'umask 077; nohup ' . self::without_inherited_descriptors( 'node ' . implode( ' ', $args ) )
 				. ' > /dev/null 2> ' . escapeshellarg( $startup_log )
-				. ' &'
+				. ' &',
+				self::bridge_process_env( $env )
 			);
 
 			while ( $waited < $max_wait ) {
@@ -268,13 +266,13 @@ class Intelligence_Context_Bridge_Manager {
 	 *
 	 * @param string $server_key Server key (e.g., "example").
 	 * @param array  $sc         Server config.
-	 * @param string $env_prefix Shell-ready env prefix.
+	 * @param array  $env        Env vars for the upstream servers (name => value).
 	 * @param float  $timeout    Remaining request budget in seconds; zero is unbounded.
 	 * @return array{started: bool, error: string} Recovery outcome. `started`
 	 *                                           is true when this or another
 	 *                                           process produced a healthy bridge.
 	 */
-	public static function recover_stale_bridge_session( string $server_key, array $sc, string $env_prefix = '', float $timeout = 0.0 ): array {
+	public static function recover_stale_bridge_session( string $server_key, array $sc, array $env = array(), float $timeout = 0.0 ): array {
 		$started_at = microtime( true );
 		if ( ! self::has_process_runtime() ) {
 			return self::recovery_failure( 'Bridge recovery unavailable on this host (no coding agent runtime or shell access).' );
@@ -295,7 +293,7 @@ class Intelligence_Context_Bridge_Manager {
 		}
 
 		$lock_dir = "{$bridge_dir}/mcp-bridge-{$server_key}.lock";
-		shell_exec( 'mkdir -p ' . escapeshellarg( $bridge_dir ) );
+		shell_exec( 'mkdir -p -m 700 ' . escapeshellarg( $bridge_dir ) );
 
 		$max_wait = (int) apply_filters(
 			'intelligence_bridge_restart_max_wait_seconds',
@@ -354,7 +352,7 @@ class Intelligence_Context_Bridge_Manager {
 			if ( ! self::remove_bridge_state_for_key( $server_key ) ) {
 				return self::recovery_failure( "Bridge replacement for '{$server_key}' was not started because the stale bridge could not be safely terminated." );
 			}
-			if ( self::start_bridge( $sc, $server_key, $env_prefix, self::remaining_timeout( $timeout, $started_at ), true ) ) {
+			if ( self::start_bridge( $sc, $server_key, $env, self::remaining_timeout( $timeout, $started_at ), true ) ) {
 				return array(
 					'started' => true,
 					'error'   => '',
@@ -530,6 +528,16 @@ class Intelligence_Context_Bridge_Manager {
 			return null;
 		}
 
+		// A bridge without a client auth token cannot be connected to.
+		if ( ! is_string( $state['authToken'] ?? null ) || ! preg_match( '/^[a-f0-9]{64}$/', $state['authToken'] ) ) {
+			self::cli_warning( "  Bridge state for '{$server_key}' has no client auth token; replacing the bridge." );
+			$pid = (int) $state['pid'];
+			if ( self::terminate_owned_bridge( $pid, $server_key, $state['instanceToken'] ) || ! self::is_bridge_process_alive( $pid, $server_key, $state['instanceToken'] ) ) {
+				self::remove_bridge_state( $state_file );
+			}
+			return null;
+		}
+
 		$pid            = (int) $state['pid'];
 		$instance_token = $state['instanceToken'];
 
@@ -592,36 +600,103 @@ class Intelligence_Context_Bridge_Manager {
 	}
 
 	/**
-	 * Build command and args that inject env vars into the subprocess.
+	 * Build command, args and environment for a direct stdio subprocess.
+	 *
+	 * Env vars are returned as a proc_open environment, never as command
+	 * arguments, so credentials do not appear in process listings.
 	 *
 	 * @param string $command  The MCP server command.
 	 * @param array  $args     Command arguments.
 	 * @param array  $proxy    Proxy env vars from config.
 	 * @param array  $auth_env Auth env vars for the subprocess.
-	 * @return array [ command, args ] tuple.
+	 * @return array [ command, args, env|null ] tuple.
 	 */
 	public static function build_spawn_command( string $command, array $args, array $proxy, array $auth_env = array() ): array {
 		$env_vars = array();
 
-		foreach ( $proxy as $key => $value ) {
-			$env_vars[] = "{$key}={$value}";
-		}
-
-		foreach ( $auth_env as $key => $value ) {
-			if ( ! preg_match( '/^[A-Za-z_][A-Za-z0-9_]*$/', $key ) ) {
+		foreach ( array_merge( $proxy, $auth_env ) as $key => $value ) {
+			if ( ! is_string( $key ) || ! preg_match( '/^[A-Za-z_][A-Za-z0-9_]*$/', $key ) ) {
 				continue;
 			}
-			$env_vars[] = $key . '=' . (string) $value;
+			$env_vars[ $key ] = (string) $value;
 		}
 
 		if ( empty( $env_vars ) ) {
-			return array( $command, $args );
+			return array( $command, $args, null );
 		}
 
+		// `/usr/bin/env` keeps PATH lookup for bare commands such as `npx`.
 		return array(
 			'/usr/bin/env',
-			array_merge( $env_vars, array( $command ), $args ),
+			array_merge( array( $command ), $args ),
+			array_merge( self::inherited_env(), $env_vars ),
 		);
+	}
+
+	/**
+	 * Build the bridge process environment.
+	 *
+	 * Upstream-only values ride in the bridge's child-env channel, which the
+	 * bridge removes from its own environment and hands only to the upstream
+	 * MCP servers it spawns.
+	 *
+	 * @param array $env Env vars for the upstream servers.
+	 * @return array<string,string> Complete proc_open environment.
+	 */
+	private static function bridge_process_env( array $env ): array {
+		$process_env = self::inherited_env();
+		unset( $process_env['INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON'] );
+
+		// A filter may already supply an encoded child env; merge it rather
+		// than nesting one encoding inside another.
+		$encoded = (string) ( $env['INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON'] ?? '' );
+		unset( $env['INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON'] );
+		$decoded = '' !== $encoded ? json_decode( (string) base64_decode( $encoded, true ), true ) : null; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Transport encoding for the bridge child-env channel.
+		if ( is_array( $decoded ) ) {
+			$env = array_merge( $env, $decoded );
+		}
+
+		$upstream_env = array();
+		foreach ( $env as $key => $value ) {
+			if ( is_string( $key ) && preg_match( '/^[A-Za-z_][A-Za-z0-9_]*$/', $key ) && is_scalar( $value ) ) {
+				$upstream_env[ $key ] = (string) $value;
+			}
+		}
+		if ( ! empty( $upstream_env ) ) {
+			$process_env['INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON'] = base64_encode( (string) json_encode( $upstream_env ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Transport encoding for the bridge child-env channel; this class also runs before WordPress loads.
+		}
+
+		return $process_env;
+	}
+
+	/**
+	 * Return this process's environment as a proc_open env map.
+	 *
+	 * @return array<string,string>
+	 */
+	private static function inherited_env(): array {
+		return getenv();
+	}
+
+	/**
+	 * Run a backgrounding shell command with an explicit environment.
+	 *
+	 * The shell exits once the bridge is backgrounded; the environment never
+	 * appears in any process's argv.
+	 *
+	 * @param string $shell_command Shell command ending in `&`.
+	 * @param array  $env           Complete proc_open environment.
+	 */
+	private static function spawn_detached( string $shell_command, array $env ): void {
+		$descriptors = array(
+			0 => array( 'file', '/dev/null', 'r' ),
+			1 => array( 'file', '/dev/null', 'w' ),
+			2 => array( 'file', '/dev/null', 'w' ),
+		);
+		$process     = proc_open( $shell_command, $descriptors, $pipes, null, $env ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Passes credentials through the child environment instead of argv.
+		if ( is_resource( $process ) ) {
+			proc_close( $process ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_close -- Reaps the short-lived backgrounding shell.
+		}
 	}
 
 	/**

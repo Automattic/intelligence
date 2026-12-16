@@ -88,9 +88,13 @@ With shell access, Intelligence starts `bin/mcp-bridge.mjs` (Node.js) per server
 | `--idle-timeout` | `90` s | Close a silent connection. |
 | `--exit-idle` | `900` s | Exit the bridge when no clients connect. |
 | `--warm` | `3` | Upstream processes kept ready. |
-| `--state-dir` | `~/.intelligence` | Where the state file (PID and port) is written. |
+| `--state-dir` | `~/.intelligence` | Where the state file (PID, port, and client auth token) is written. |
 
 Intelligence starts and manages the bridge for you; you do not need to run it by hand. Use the `intelligence_bridge_state_dir` filter to move its state directory.
+
+The bridge binds to `127.0.0.1` only. Each bridge generates a random client auth token at launch and records it in an owner-only (`0600`) state file inside a `0700` state directory. Every client must send `{"intelligence_bridge_auth":"<token>"}` as its first line, or the bridge closes the connection before starting an upstream process. Credentials such as `JWT_TOKEN` and `intelligence_bridge_spawn_env` values reach the bridge and the direct stdio fallback through the process environment, never through command-line arguments; the bridge passes them only to upstream MCP processes.
+
+The files in `bin/` are command-line entrypoints. They exit under any non-CLI PHP SAPI, and `bin/.htaccess` denies HTTP access on Apache. On other web servers, deny HTTP access to `wp-content/plugins/intelligence/bin/` in the server config.
 
 ## Writing an integration plugin
 

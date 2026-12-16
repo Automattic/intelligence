@@ -31,6 +31,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'fs';
 import os from 'os';
+import { connectBridge, trackBridgeState } from './bridge-client.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BRIDGE = join(__dirname, '..', '..', 'bin', 'mcp-bridge.mjs');
@@ -156,13 +157,14 @@ function waitForClose(socket, timeoutMs = 5000) {
 
 function openClient(port) {
 	return new Promise((resolve, reject) => {
-		const sock = net.createConnection({ host: '127.0.0.1', port }, () => resolve(sock));
+		const sock = connectBridge(port, () => resolve(sock));
 		sock.on('error', reject);
 	});
 }
 
 async function run() {
 	const stateDir = mkdtempSync(join(os.tmpdir(), 'mcp-bridge-test-'));
+	trackBridgeState(stateDir);
 	let bridge;
 
 	try {
