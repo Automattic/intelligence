@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.3] - 2026-12-16
+
+### Fixed
+- enforce read policy, write confinement and input validation across wiki, import and bridge paths
+
 ## [1.1.2] - 2026-12-15
 
 ### Fixed
