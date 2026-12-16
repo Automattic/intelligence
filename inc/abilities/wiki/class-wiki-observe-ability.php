@@ -155,6 +155,7 @@ class Intelligence_Wiki_Observe_Ability extends Intelligence_Wiki_Ability_Base {
 
 	public static function execute( array $input ): array {
 		$title = trim( (string) ( $input['title'] ?? '' ) );
+		$title = str_contains( $title, '<' ) ? trim( wp_strip_all_tags( $title ) ) : $title;
 		if ( '' === $title ) {
 			return array(
 				'success' => false,

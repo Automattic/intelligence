@@ -164,7 +164,8 @@ class Intelligence_Wiki_Update_Ability extends Intelligence_Wiki_Ability_Base {
 		$post_data = array( 'ID' => $post_id );
 
 		if ( isset( $input['title'] ) ) {
-			$post_data['post_title'] = $input['title'];
+			$title                   = (string) $input['title'];
+			$post_data['post_title'] = str_contains( $title, '<' ) ? trim( wp_strip_all_tags( $title ) ) : $title;
 		}
 
 		if ( isset( $input['content'] ) ) {

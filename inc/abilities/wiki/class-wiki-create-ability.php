@@ -109,7 +109,8 @@ class Intelligence_Wiki_Create_Ability extends Intelligence_Wiki_Ability_Base {
 		if ( is_wp_error( $terms ) ) {
 			return Intelligence_Wiki_Helpers::terms_error( $terms );
 		}
-		$title = trim( $input['title'] ?? '' );
+		$title = trim( (string) ( $input['title'] ?? '' ) );
+		$title = str_contains( $title, '<' ) ? trim( wp_strip_all_tags( $title ) ) : $title;
 		if ( '' === $title ) {
 			return array(
 				'success' => false,

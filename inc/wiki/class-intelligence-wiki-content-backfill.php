@@ -5,8 +5,9 @@
  * Since 1.1.3 every wiki write passes through
  * {@see Intelligence_Wiki_Format::sanitize_markdown_on_insert()}. Pages and
  * revisions stored earlier keep their original bytes until rewritten. This
- * backfill runs the same sanitiser over existing wiki `post_content` (and
- * the revisions of wiki pages) once, in background batches:
+ * backfill runs the same sanitisers over existing wiki `post_content`,
+ * `post_title`, and `post_excerpt` (and the revisions of wiki pages) once,
+ * in background batches:
  *
  *   - Version-gated: `intelligence_wiki_content_sanitized_version` records
  *     the completed pass. Bump {@see VERSION} to run it again.
@@ -14,7 +15,8 @@
  *     processed ID is stored after each batch, so an interrupted run picks
  *     up where it stopped.
  *   - Idempotent: unchanged rows are skipped. Changed rows are written with
- *     a direct, compare-and-set UPDATE of `post_content` only, so
+ *     a direct, compare-and-set UPDATE of the content, title, and excerpt
+ *     columns only, so
  *     `post_modified`, revisions, and save hooks are untouched and a
  *     concurrent edit is never overwritten.
  *
@@ -39,8 +41,10 @@ final class Intelligence_Wiki_Content_Backfill {
 	/**
 	 * Backfill version. Bump when the sanitiser changes in a way stored
 	 * content must be reprocessed for.
+	 *
+	 * 2: titles and excerpts are restricted as well.
 	 */
-	public const VERSION = '1';
+	public const VERSION = '2';
 
 	/**
 	 * Option recording the completed backfill version.
@@ -166,7 +170,7 @@ final class Intelligence_Wiki_Content_Backfill {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- One-time batched maintenance pass over wiki rows.
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT p.ID, p.post_content FROM {$wpdb->posts} p
+				"SELECT p.ID, p.post_content, p.post_title, p.post_excerpt FROM {$wpdb->posts} p
 				LEFT JOIN {$wpdb->posts} parent ON p.post_type = 'revision' AND parent.ID = p.post_parent
 				WHERE p.ID > %d AND ( p.post_type = %s OR ( p.post_type = 'revision' AND parent.post_type = %s ) )
 				ORDER BY p.ID ASC
@@ -182,12 +186,16 @@ final class Intelligence_Wiki_Content_Backfill {
 		foreach ( $rows as $row ) {
 			$id      = (int) $row->ID;
 			$content = (string) $row->post_content;
+			$title   = (string) ( $row->post_title ?? '' );
+			$excerpt = (string) ( $row->post_excerpt ?? '' );
 
 			++$report['scanned'];
 			$report['last_id'] = max( $report['last_id'], $id );
 
-			$clean = Intelligence_Wiki_Format::sanitize_markdown( $content );
-			if ( $clean === $content ) {
+			$clean_content = Intelligence_Wiki_Format::sanitize_markdown( $content );
+			$clean_title   = Intelligence_Wiki_Format::sanitize_title_text( $title );
+			$clean_excerpt = Intelligence_Wiki_Format::sanitize_excerpt( $excerpt );
+			if ( $clean_content === $content && $clean_title === $title && $clean_excerpt === $excerpt ) {
 				continue;
 			}
 
@@ -202,10 +210,15 @@ final class Intelligence_Wiki_Content_Backfill {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Cache is cleared below.
 			$updated = $wpdb->query(
 				$wpdb->prepare(
-					"UPDATE {$wpdb->posts} SET post_content = %s WHERE ID = %d AND post_content = %s",
-					$clean,
+					"UPDATE {$wpdb->posts} SET post_content = %s, post_title = %s, post_excerpt = %s
+					WHERE ID = %d AND post_content = %s AND post_title = %s AND post_excerpt = %s",
+					$clean_content,
+					$clean_title,
+					$clean_excerpt,
 					$id,
-					$content
+					$content,
+					$title,
+					$excerpt
 				)
 			);
 			if ( $updated ) {

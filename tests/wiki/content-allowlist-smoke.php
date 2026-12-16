@@ -10,7 +10,9 @@
  *     `content.raw` in edit context);
  *   - `sanitize_markdown_on_insert()` / `sanitize_markdown()` on stored
  *     markdown, including code samples, autolinks, and wikilinks that must
- *     survive byte-for-byte.
+ *     survive byte-for-byte;
+ *   - wiki titles reduced to plain text and excerpts to the allowlist on
+ *     the same write filter.
  *
  * `wp_kses_post()` is a small allowlist double here; the production code
  * calls the core function.
@@ -135,6 +137,9 @@ namespace {
 	function add_filter( $hook, $callback, $priority = 10, $accepted_args = 1 ): bool {
 		$GLOBALS['__cas_filters'][] = array( $hook, $callback, $priority, $accepted_args );
 		return true;
+	}
+	function wp_strip_all_tags( $text ): string {
+		return trim( strip_tags( (string) $text ) );
 	}
 	function parse_blocks( string $content ): array {
 		return str_contains( $content, '<!-- /wp:' )
@@ -313,6 +318,33 @@ namespace {
 		'post_content' => '<script>x</script>',
 	);
 	cas_assert( 'non-wiki writes untouched', Intelligence_Wiki_Format::sanitize_markdown_on_insert( $post_in, array() ) === $post_in );
+
+	$titled = Intelligence_Wiki_Format::sanitize_markdown_on_insert(
+		array(
+			'post_type'    => 'wiki',
+			'post_title'   => wp_slash( 'Release notes <img src=x onerror=alert(1)>' ),
+			'post_excerpt' => wp_slash( 'Summary <script>alert(1)</script><strong>bold</strong>' ),
+			'post_content' => 'Body.',
+		),
+		array()
+	);
+	cas_assert( 'wiki write reduces title to plain text', 'Release notes' === wp_unslash( $titled['post_title'] ), (string) $titled['post_title'] );
+	cas_assert( 'wiki write restricts excerpt to allowed markup', ! cas_is_active( wp_unslash( $titled['post_excerpt'] ) ) && str_contains( $titled['post_excerpt'], '<strong>bold</strong>' ), (string) $titled['post_excerpt'] );
+	cas_assert( 'wiki write keeps content without tags as-is', 'Body.' === $titled['post_content'] );
+
+	$plain_title = array(
+		'post_type'    => 'wiki',
+		'post_title'   => wp_slash( "O'Brien: a < b" ),
+		'post_excerpt' => '',
+		'post_content' => '',
+	);
+	cas_assert( 'plain wiki title untouched', Intelligence_Wiki_Format::sanitize_markdown_on_insert( $plain_title, array() ) === $plain_title );
+
+	$other_title = array(
+		'post_type'  => 'post',
+		'post_title' => '<b>Other</b>',
+	);
+	cas_assert( 'non-wiki title untouched', Intelligence_Wiki_Format::sanitize_markdown_on_insert( $other_title, array() ) === $other_title );
 
 	$legit = implode(
 		"\n",

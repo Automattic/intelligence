@@ -175,6 +175,7 @@ class WikiUpsertHandler extends UpsertHandler {
 	 */
 	protected function executeUpsert( array $parameters, array $handler_config ): array {
 		$title   = isset( $parameters['title'] ) ? trim( (string) $parameters['title'] ) : '';
+		$title   = str_contains( $title, '<' ) ? trim( wp_strip_all_tags( $title ) ) : $title;
 		$content = $parameters['content'] ?? null;
 
 		if ( '' === $title ) {
