@@ -21,6 +21,10 @@ if ( ! function_exists( 'apply_filters' ) ) {
 
 if ( ! class_exists( 'Intelligence_Config' ) ) {
 	class Intelligence_Config {
+		public static function allows_privileged_servers( string $agent_slug = '' ): bool {
+			unset( $agent_slug );
+			return true;
+		}
 		public static function resolve_slug( string $agent_slug = '' ): string {
 			return '' !== $agent_slug ? $agent_slug : 'fixture-agent';
 		}

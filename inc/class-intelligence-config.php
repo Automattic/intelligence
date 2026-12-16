@@ -254,6 +254,56 @@ class Intelligence_Config {
 	}
 
 	/**
+	 * Whether an agent's stored context servers may use privileged fields.
+	 *
+	 * Command, args, env, proxy and auth_provider fields start processes,
+	 * route traffic or forward site-level credentials. Agent config can be
+	 * written outside Intelligence's validated save path, and agent access
+	 * (including ownership) does not imply the config was authored by someone
+	 * allowed to set those fields. They are honoured only when the agent
+	 * owner may manage process fields (`manage_options`, or
+	 * `manage_network_options` on multisite). Independent of the caller and of
+	 * WP-CLI: the question is who authored the config, not who runs it.
+	 *
+	 * The single-tenant option store (no Data Machine registry) is written
+	 * only through Intelligence's validated save path and stays trusted.
+	 *
+	 * @param string $agent_slug Agent slug. Auto-resolved if empty.
+	 */
+	public static function allows_privileged_servers( string $agent_slug = '' ): bool {
+		$agents_repo = self::agents_repo();
+		if ( ! $agents_repo ) {
+			return true;
+		}
+
+		$agent_slug = self::resolve_slug( $agent_slug );
+		$agent      = '' !== $agent_slug ? $agents_repo->get_by_slug( $agent_slug ) : null;
+		if ( ! is_array( $agent ) ) {
+			return false;
+		}
+
+		if ( ! class_exists( 'Intelligence_Command_Server_Policy' ) ) {
+			require_once __DIR__ . '/class-intelligence-command-server-policy.php';
+		}
+
+		$allowed = Intelligence_Command_Server_Policy::user_can_manage_process_fields( (int) ( $agent['owner_id'] ?? 0 ) );
+
+		/**
+		 * Filters whether an agent's context servers may use privileged fields.
+		 *
+		 * Defaults to true only when the agent owner holds `manage_options`
+		 * (`manage_network_options` on multisite).
+		 *
+		 * @since 1.1.6
+		 *
+		 * @param bool   $allowed    Whether command, proxy and auth_provider fields are honoured.
+		 * @param string $agent_slug Agent slug.
+		 * @param array  $agent      Data Machine agent record.
+		 */
+		return (bool) apply_filters( 'intelligence_agent_allows_privileged_servers', $allowed, $agent_slug, $agent );
+	}
+
+	/**
 	 * Return a WP_Error when the caller may not target the given agent slug.
 	 *
 	 * @param string $agent_slug Caller-supplied agent slug.

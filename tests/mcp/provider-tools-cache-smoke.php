@@ -60,6 +60,10 @@ namespace {
 	function delete_transient( string $key ): bool { unset( $GLOBALS['cache_smoke_transients'][ $key ] ); return true; }
 
 	class Intelligence_Config {
+		public static function allows_privileged_servers( string $agent_slug = '' ): bool {
+			unset( $agent_slug );
+			return true;
+		}
 		public static array $servers = array(
 			'test' => array(
 				'command'            => 'test',

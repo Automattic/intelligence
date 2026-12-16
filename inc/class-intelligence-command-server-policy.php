@@ -23,6 +23,13 @@ class Intelligence_Command_Server_Policy {
 	public const PROCESS_FIELDS = array( 'command', 'args', 'env', 'proxy', 'proxy_url' );
 
 	/**
+	 * Server fields honoured at runtime only when the agent config author is
+	 * allowed to manage process fields: they start processes, route traffic or
+	 * attach site-level Data Machine credentials.
+	 */
+	public const PRIVILEGED_RUNTIME_FIELDS = array( 'command', 'args', 'env', 'proxy', 'proxy_url', 'auth_provider' );
+
+	/**
 	 * Proxy map keys config may set. Only the `*_PROXY` names reach a child
 	 * environment; `http`/`https` are URL aliases for the HTTP transport.
 	 */
@@ -222,6 +229,66 @@ class Intelligence_Command_Server_Policy {
 		}
 
 		return current_user_can( 'manage_options' );
+	}
+
+	/**
+	 * Whether a user may author privileged context-server fields.
+	 *
+	 * Mirrors can_manage_process_fields() for a stored principal: multisite
+	 * requires `manage_network_options`, single site `manage_options`.
+	 *
+	 * @param int $user_id User ID.
+	 */
+	public static function user_can_manage_process_fields( int $user_id ): bool {
+		if ( $user_id <= 0 || ! function_exists( 'user_can' ) ) {
+			return false;
+		}
+		if ( function_exists( 'is_multisite' ) && is_multisite() ) {
+			return user_can( $user_id, 'manage_network_options' );
+		}
+
+		return user_can( $user_id, 'manage_options' );
+	}
+
+	/**
+	 * Drop privileged fields from servers whose config author is not trusted.
+	 *
+	 * Applied where config is consumed, so config written outside
+	 * Intelligence's validated save path (for example an agent created
+	 * through another plugin) cannot start processes, set proxies or
+	 * forward Data Machine auth-provider credentials. Each restricted server
+	 * lists the dropped fields under `restricted_fields`.
+	 *
+	 * @param array $servers Context-server map.
+	 * @return array
+	 */
+	public static function restrict_untrusted_servers( array $servers ): array {
+		foreach ( $servers as $key => $server ) {
+			if ( ! is_array( $server ) ) {
+				unset( $servers[ $key ] );
+				continue;
+			}
+			$dropped = array();
+			foreach ( self::PRIVILEGED_RUNTIME_FIELDS as $field ) {
+				if ( '' !== self::field_signature( $server, $field ) ) {
+					$dropped[] = $field;
+				}
+				unset( $server[ $field ] );
+			}
+			if ( ! empty( $dropped ) ) {
+				$server['restricted_fields'] = $dropped;
+			}
+			$servers[ $key ] = $server;
+		}
+
+		return $servers;
+	}
+
+	/**
+	 * Explain why a restricted server cannot connect.
+	 */
+	public static function restricted_server_message(): string {
+		return 'This agent\'s context server command, proxy and auth_provider settings are ignored because the agent owner cannot manage them (manage_options, or manage_network_options on multisite). Save the server through Intelligence settings as an administrator.';
 	}
 
 	/**
