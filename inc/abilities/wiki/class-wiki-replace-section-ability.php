@@ -58,6 +58,8 @@ class Intelligence_Wiki_Replace_Section_Ability extends Intelligence_Wiki_Abilit
 	protected static function config(): array {
 		return array(
 			'label'         => __( 'Replace Wiki Section', 'intelligence' ),
+			// Per-article checks on top of the type-level capability.
+			'write_targets' => array( 'target' => 'slug' ),
 			'description'   => __( 'Replace the body under a unique ATX heading up to the next same-or-higher-level heading (or EOF). Heading must include `#` level markers.', 'intelligence' ),
 			'input_schema'  => array(
 				'type'                 => 'object',

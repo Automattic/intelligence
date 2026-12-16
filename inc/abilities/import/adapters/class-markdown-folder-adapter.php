@@ -385,7 +385,7 @@ class Intelligence_Markdown_Folder_Adapter implements Intelligence_Import_Adapte
 	}
 
 	/**
-	 * Resolve status from frontmatter, falling back to the caller default.
+	 * Resolve status from frontmatter, falling back to and bounded by the caller default.
 	 */
 	protected static function status_from_frontmatter( array $meta, string $default_status ): string {
 		$status = strtolower( trim( (string) ( $meta['status'] ?? '' ) ) );
@@ -393,6 +393,6 @@ class Intelligence_Markdown_Folder_Adapter implements Intelligence_Import_Adapte
 			return $default_status;
 		}
 		$status = preg_replace( '/[^a-z0-9_-]+/', '', $status );
-		return '' === $status ? $default_status : $status;
+		return '' === $status ? $default_status : Intelligence_Import_Path_Guard::bound_status( $status, $default_status );
 	}
 }

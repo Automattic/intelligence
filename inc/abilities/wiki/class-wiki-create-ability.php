@@ -26,6 +26,12 @@ class Intelligence_Wiki_Create_Ability extends Intelligence_Wiki_Ability_Base {
 	protected static function config(): array {
 		return array(
 			'label'         => __( 'Create Wiki Article', 'intelligence' ),
+			// Per-article checks on top of the type-level capability.
+			'write_targets' => array(
+				'parent'        => 'parent',
+				'status'        => 'status',
+				'create_status' => true,
+			),
 			'description'   => __( 'Create a new wiki article from markdown content under an optional parent.', 'intelligence' ),
 			'input_schema'  => array(
 				'type'                 => 'object',

@@ -25,6 +25,14 @@ final class Intelligence_Corpus_Governance {
 	private const AUDIT_LIMIT  = 200;
 
 	/**
+	 * Separate buffer for anonymous traffic so it never evicts signed-in or
+	 * system events. Holds one aggregate entry per event type, corpus, and hour.
+	 */
+	private const ANON_AUDIT_OPTION = 'intelligence_corpus_audit_events_anonymous';
+	private const ANON_AUDIT_LIMIT  = 50;
+	private const ANON_COUNT_PREFIX = 'intelligence_corpus_anon_audit_';
+
+	/**
 	 * Register default corpus providers.
 	 */
 	public static function register(): void {
@@ -234,12 +242,77 @@ final class Intelligence_Corpus_Governance {
 		 */
 		$event = (array) apply_filters( 'intelligence_corpus_audit_event', $event, $type, $data );
 
-		$events = self::audit_events( array( 'limit' => self::AUDIT_LIMIT ) );
+		if ( self::is_anonymous_principal() ) {
+			return self::record_anonymous_event( $event );
+		}
+
+		$events = get_option( self::AUDIT_OPTION, array() );
+		$events = is_array( $events ) ? $events : array();
 		array_unshift( $events, $event );
 		$events = array_slice( $events, 0, self::AUDIT_LIMIT );
 		update_option( self::AUDIT_OPTION, $events, false );
 
 		return $event;
+	}
+
+	/**
+	 * Whether the event comes from a signed-out visitor.
+	 *
+	 * CLI, cron, and Action Scheduler runs are system principals and keep
+	 * per-event auditing.
+	 */
+	private static function is_anonymous_principal(): bool {
+		if ( get_current_user_id() > 0 ) {
+			return false;
+		}
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			return false;
+		}
+		if ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) {
+			return false;
+		}
+
+		return ! ( function_exists( 'doing_action' ) && doing_action( 'action_scheduler_run_queue' ) );
+	}
+
+	/**
+	 * Aggregate an anonymous event into an hourly bucket.
+	 *
+	 * The first call in a bucket stores one summary entry in the anonymous
+	 * buffer; later calls only bump a transient counter, so anonymous
+	 * traffic costs no option write per request.
+	 *
+	 * @param array $event Scrubbed event.
+	 * @return array Aggregate event.
+	 */
+	private static function record_anonymous_event( array $event ): array {
+		$hour   = gmdate( 'YmdH' );
+		$bucket = substr( md5( (string) ( $event['type'] ?? '' ) . '|' . (string) ( $event['corpus'] ?? '' ) . '|' . $hour ), 0, 16 );
+		$key    = self::ANON_COUNT_PREFIX . $bucket;
+		$count  = (int) get_transient( $key ) + 1;
+		set_transient( $key, $count, DAY_IN_SECONDS );
+
+		$aggregate = array(
+			'id'         => 'anon-' . $bucket,
+			'type'       => (string) ( $event['type'] ?? '' ),
+			'timestamp'  => gmdate( 'Y-m-d\\TH:00:00+00:00' ),
+			'user_id'    => 0,
+			'agent_slug' => '',
+			'corpus'     => (string) ( $event['corpus'] ?? '' ),
+			'anonymous'  => true,
+			'bucket'     => $bucket,
+			'calls'      => $count,
+		);
+		if ( $count > 1 ) {
+			return $aggregate;
+		}
+
+		$events = get_option( self::ANON_AUDIT_OPTION, array() );
+		$events = is_array( $events ) ? $events : array();
+		array_unshift( $events, $aggregate );
+		update_option( self::ANON_AUDIT_OPTION, array_slice( $events, 0, self::ANON_AUDIT_LIMIT ), false );
+
+		return $aggregate;
 	}
 
 	/**
@@ -255,6 +328,20 @@ final class Intelligence_Corpus_Governance {
 		$corpus_id = sanitize_key( (string) ( $args['corpus'] ?? '' ) );
 		$events    = get_option( self::AUDIT_OPTION, array() );
 		$events    = is_array( $events ) ? $events : array();
+		$anonymous = get_option( self::ANON_AUDIT_OPTION, array() );
+		if ( is_array( $anonymous ) && ! empty( $anonymous ) ) {
+			foreach ( $anonymous as $i => $aggregate ) {
+				if ( is_array( $aggregate ) && '' !== (string) ( $aggregate['bucket'] ?? '' ) ) {
+					$live                     = (int) get_transient( self::ANON_COUNT_PREFIX . $aggregate['bucket'] );
+					$anonymous[ $i ]['calls'] = max( (int) ( $aggregate['calls'] ?? 0 ), $live );
+				}
+			}
+			$events = array_merge( $events, $anonymous );
+			usort(
+				$events,
+				static fn( $a, $b ): int => strcmp( (string) ( is_array( $b ) ? ( $b['timestamp'] ?? '' ) : '' ), (string) ( is_array( $a ) ? ( $a['timestamp'] ?? '' ) : '' ) )
+			);
+		}
 
 		$events = array_values(
 			array_filter(

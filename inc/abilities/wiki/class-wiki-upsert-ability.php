@@ -101,6 +101,13 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 	protected static function config(): array {
 		return array(
 			'label'         => __( 'Upsert Wiki Article', 'intelligence' ),
+			// Per-article checks on top of the type-level capability.
+			'write_targets' => array(
+				'target'        => 'slug',
+				'parent'        => 'parent',
+				'status'        => 'status',
+				'create_status' => true,
+			),
 			'description'   => __( 'Create or update a wiki article idempotently by title+parent or explicit slug. Multi-segment parent paths auto-create missing nodes.', 'intelligence' ),
 			'input_schema'  => array(
 				'type'                 => 'object',
@@ -524,6 +531,14 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 			}
 		}
 
+		// Updates keep the stored status unless the caller asked for one, and
+		// automated writes never make an existing article more visible.
+		$existing = self::existing_write_target( $dm_input, $write_parent_ref );
+		if ( $existing instanceof \WP_Post ) {
+			$dm_input['post_id']     = (int) $existing->ID;
+			$dm_input['post_status'] = self::existing_post_status( $input, $existing );
+		}
+
 		// Resolve the write parent only after generated-page preflight has had
 		// a chance to reject or stage the write. Resolving slug paths creates
 		// auto-stub wiki nodes, so doing it earlier leaves visible empty leaves
@@ -742,6 +757,104 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 			'action'  => $action,
 			'post_id' => (int) $written,
 		);
+	}
+
+	/**
+	 * Find the existing article a pending write will update, without creating parents.
+	 *
+	 * Mirrors the identity rule of both write paths: explicit post ID first,
+	 * then slug under the (already existing) parent.
+	 *
+	 * @param array  $dm_input         Pending write payload.
+	 * @param string $write_parent_ref Parent reference resolved after preflight.
+	 * @return \WP_Post|null Existing article, or null for a create.
+	 */
+	private static function existing_write_target( array $dm_input, string $write_parent_ref ): ?\WP_Post {
+		$post_id = (int) ( $dm_input['post_id'] ?? 0 );
+		if ( $post_id > 0 ) {
+			$post = get_post( $post_id );
+			return $post instanceof \WP_Post && 'wiki' === $post->post_type ? $post : null;
+		}
+
+		$slug = sanitize_title( (string) ( $dm_input['slug'] ?? '' ) );
+		if ( '' === $slug ) {
+			return null;
+		}
+
+		$parent_ref = trim( $write_parent_ref );
+		$parent_id  = 0;
+		if ( '' !== $parent_ref && '0' !== $parent_ref ) {
+			$parent = Intelligence_Wiki_Helpers::resolve_article_id( $parent_ref );
+			if ( is_wp_error( $parent ) ) {
+				// The parent does not exist yet, so neither does the article.
+				return null;
+			}
+			$parent_id = (int) $parent;
+		}
+
+		$matches = get_posts( array(
+			'post_type'      => 'wiki',
+			'post_status'    => 'any',
+			'name'           => $slug,
+			'post_parent'    => $parent_id,
+			'posts_per_page' => 1,
+			'fields'         => 'ids',
+			'no_found_rows'  => true,
+		) );
+		if ( empty( $matches ) ) {
+			return null;
+		}
+
+		$post = get_post( (int) $matches[0] );
+		return $post instanceof \WP_Post ? $post : null;
+	}
+
+	/**
+	 * Status to write onto an existing article.
+	 *
+	 * Without an explicit `status` the stored status is kept (as
+	 * `wiki-update` does); the create default never applies to updates.
+	 * Automated writes may lower visibility but never raise it.
+	 *
+	 * @param array    $input    Ability input.
+	 * @param \WP_Post $existing Existing article.
+	 * @return string Status to write.
+	 */
+	private static function existing_post_status( array $input, \WP_Post $existing ): string {
+		$stored = (string) $existing->post_status;
+		if ( ! isset( $input['status'] ) && self::status_visibility_rank( $stored ) > 0 ) {
+			return $stored;
+		}
+
+		$requested = Intelligence_Wiki_Helpers::resolve_create_status( $input );
+		if ( empty( $input['automated_write'] ) || self::status_visibility_rank( $requested ) <= self::status_visibility_rank( $stored ) ) {
+			return $requested;
+		}
+
+		return self::status_visibility_rank( $stored ) > 0 ? $stored : 'draft';
+	}
+
+	/**
+	 * Rank a post status by how widely it exposes the article.
+	 *
+	 * 3 = public now or later, 2 = private, 1 = other non-public statuses,
+	 * 0 = trash / auto-draft (never kept on update).
+	 *
+	 * @param string $status Post status.
+	 * @return int Visibility rank.
+	 */
+	private static function status_visibility_rank( string $status ): int {
+		if ( 'publish' === $status || 'future' === $status ) {
+			return 3;
+		}
+		if ( 'private' === $status ) {
+			return 2;
+		}
+		if ( '' === $status || 'trash' === $status || 'auto-draft' === $status ) {
+			return 0;
+		}
+
+		return 1;
 	}
 
 	/**

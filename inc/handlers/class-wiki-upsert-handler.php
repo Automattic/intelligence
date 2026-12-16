@@ -37,6 +37,11 @@ class WikiUpsertHandler extends UpsertHandler {
 
 	use HandlerRegistrationTrait;
 
+	/**
+	 * Data Machine post-tracking meta naming the flow that wrote a post.
+	 */
+	private const FLOW_ID_META_KEY = '_datamachine_post_flow_id';
+
 	public function __construct() {
 		// Data Machine registration mutates the handler registry.
 		// @phpstan-ignore staticMethod.resultUnused
@@ -244,6 +249,26 @@ class WikiUpsertHandler extends UpsertHandler {
 
 		if ( ! empty( $handler_config['fixed_slug'] ) ) {
 			$input['slug'] = (string) $handler_config['fixed_slug'];
+		}
+
+		// Unmounted flows have no write root, so a model-supplied numeric ID
+		// (as slug or parent) may only name a page this flow wrote itself.
+		if ( '' === $mount ) {
+			$id_error = self::unowned_numeric_reference_error(
+				empty( $handler_config['fixed_slug'] ) ? (string) ( $input['slug'] ?? '' ) : '',
+				(string) ( $input['parent'] ?? '' ),
+				max( 0, (int) ( $parameters['job_id'] ?? 0 ) )
+			);
+			if ( '' !== $id_error ) {
+				return $this->errorResponse( $id_error, array( 'title' => $title ) );
+			}
+		}
+
+		// Status comes only from the operator-owned step config. Without it,
+		// updates keep the stored status and creates use the wiki default.
+		$configured_status = \Intelligence_Wiki_Helpers::sanitize_write_status( $handler_config['post_status'] ?? null );
+		if ( null !== $configured_status ) {
+			$input['status'] = $configured_status;
 		}
 
 		if ( '' !== $mount && ! empty( $parameters['generated_page'] ) && is_array( $parameters['generated_page'] ) ) {
@@ -555,6 +580,59 @@ class WikiUpsertHandler extends UpsertHandler {
 		}
 
 		return array();
+	}
+
+	/**
+	 * Reject numeric article IDs that do not name a page written by this flow.
+	 *
+	 * Matching is by the flow's own Data Machine post-tracking provenance
+	 * (`_datamachine_post_flow_id`), never by model output.
+	 *
+	 * @param string $slug       Model-supplied slug reference.
+	 * @param string $parent_ref Composed parent reference.
+	 * @param int    $job_id     Current Data Machine job ID.
+	 * @return string Error message, or '' when the references are allowed.
+	 */
+	private static function unowned_numeric_reference_error( string $slug, string $parent_ref, int $job_id ): string {
+		$refs = array();
+		if ( '' !== trim( $slug ) && is_numeric( trim( $slug ) ) ) {
+			$refs[] = (int) trim( $slug );
+		}
+		if ( ctype_digit( trim( $parent_ref ) ) ) {
+			$refs[] = (int) trim( $parent_ref );
+		}
+		if ( empty( $refs ) ) {
+			return '';
+		}
+
+		$flow_id = self::flow_id_from_job( $job_id );
+		foreach ( $refs as $post_id ) {
+			if ( $flow_id <= 0 || $post_id <= 0 || (int) get_post_meta( $post_id, self::FLOW_ID_META_KEY, true ) !== $flow_id ) {
+				return sprintf(
+					'wiki_upsert is not mounted, so article #%d cannot be targeted by ID: it was not written by this flow. Use the article title and parent_path instead.',
+					$post_id
+				);
+			}
+		}
+
+		return '';
+	}
+
+	/**
+	 * Resolve the flow that owns a Data Machine job.
+	 *
+	 * @param int $job_id Data Machine job ID.
+	 * @return int Flow ID, or 0 when unknown.
+	 */
+	private static function flow_id_from_job( int $job_id ): int {
+		if ( $job_id <= 0 || ! class_exists( '\DataMachine\Core\Database\Jobs\Jobs' ) ) {
+			return 0;
+		}
+
+		// @phpstan-ignore-next-line Data Machine is an optional runtime dependency.
+		$job = ( new \DataMachine\Core\Database\Jobs\Jobs() )->get_job( $job_id );
+
+		return is_array( $job ) ? (int) ( $job['flow_id'] ?? 0 ) : 0;
 	}
 
 	/**

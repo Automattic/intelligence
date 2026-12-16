@@ -23,6 +23,12 @@ class Intelligence_Wiki_Update_Ability extends Intelligence_Wiki_Ability_Base {
 	protected static function config(): array {
 		return array(
 			'label'         => __( 'Update Wiki Article', 'intelligence' ),
+			// Per-article checks on top of the type-level capability.
+			'write_targets' => array(
+				'target' => 'slug',
+				'parent' => 'parent',
+				'status' => 'status',
+			),
 			'description'   => __( 'Update an existing wiki article. Requires slug/path/ID.', 'intelligence' ),
 			'input_schema'  => array(
 				'type'                 => 'object',
