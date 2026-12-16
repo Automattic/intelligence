@@ -190,7 +190,8 @@ function bin_cli_only_declaration_only( string $source ): bool {
 /**
  * Whether the first statement after namespace/use/declare lines is an
  * `if ( ! defined( 'ABSPATH' ) ... ) { exit|return; }` or
- * `defined( 'ABSPATH' ) || exit;` guard.
+ * `defined( 'ABSPATH' ) || exit;` guard. `WP_UNINSTALL_PLUGIN` is accepted in place of `ABSPATH`
+ * for uninstall.php, which core only loads with that constant defined.
  */
 function bin_cli_only_abspath_guarded( string $source ): bool {
 	$tokens = array_values(
@@ -211,7 +212,7 @@ function bin_cli_only_abspath_guarded( string $source ): bool {
 	for ( $j = $i; isset( $tokens[ $j ] ) && $j < $i + 8; $j++ ) {
 		$flat .= is_array( $tokens[ $j ] ) ? $tokens[ $j ][1] : $tokens[ $j ];
 	}
-	if ( 1 === preg_match( "/^defined\\('ABSPATH'\\)(\\|\\||or)(exit|die)/i", str_replace( ' ', '', $flat ) ) ) {
+	if ( 1 === preg_match( "/^defined\\('(ABSPATH|WP_UNINSTALL_PLUGIN)'\\)(\\|\\||or)(exit|die)/i", str_replace( ' ', '', $flat ) ) ) {
 		return true;
 	}
 	if ( ! isset( $tokens[ $i ] ) || ! is_array( $tokens[ $i ] ) || T_IF !== $tokens[ $i ][0] ) {
@@ -222,7 +223,7 @@ function bin_cli_only_abspath_guarded( string $source ): bool {
 		$head .= is_array( $tokens[ $i ] ) ? $tokens[ $i ][1] : $tokens[ $i ];
 	}
 	$next = $tokens[ $i + 1 ] ?? null;
-	return 1 === preg_match( "/^if\\(!defined\\('ABSPATH'\\)/", str_replace( ' ', '', $head ) )
+	return 1 === preg_match( "/^if\\(!defined\\('(ABSPATH|WP_UNINSTALL_PLUGIN)'\\)/", str_replace( ' ', '', $head ) )
 		&& is_array( $next ) && in_array( $next[0], array( T_EXIT, T_RETURN ), true );
 }
 
@@ -312,6 +313,12 @@ if ( ! function_exists( 'posix_setsid' ) || ! function_exists( 'pcntl_exec' ) ) 
 	if ( is_file( $root . '/vendor/autoload.php' ) ) {
 		if ( ! defined( 'ABSPATH' ) ) {
 			define( 'ABSPATH', $root . '/' );
+		}
+		if ( ! function_exists( 'apply_filters' ) ) {
+			// This host grants shell access, so command servers may start.
+			function apply_filters( string $hook, $value ) {
+				return 'intelligence_host_has_shell' === $hook ? true : $value;
+			}
 		}
 		require_once $root . '/vendor/autoload.php';
 		require_once $root . '/inc/class-intelligence-managed-stdio-transport.php';

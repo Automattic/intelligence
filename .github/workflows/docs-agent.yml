@@ -18,10 +18,9 @@ on:
         description: Additional instruction appended to the lane prompt (optional).
         required: false
 
+# Read-only by default; the Docs Agent jobs grant the writes they publish with.
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+  contents: read
 
 concurrency:
   group: docs-agent-${{ github.event_name == 'workflow_dispatch' && inputs.flow_kind || github.ref }}
@@ -30,6 +29,10 @@ concurrency:
 jobs:
   run-docs-agent-manual:
     if: ${{ github.event_name == 'workflow_dispatch' }}
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
     uses: Automattic/docs-agent/.github/workflows/maintain-docs.yml@37d2c49251bc402852d301d9d5b42a105413f13e
     with:
       audience: ${{ contains(inputs.flow_kind, 'technical-docs') && 'technical' || 'user' }}
@@ -68,6 +71,10 @@ jobs:
       fail-fast: false
       matrix:
         audience: [technical, user]
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
     uses: Automattic/docs-agent/.github/workflows/maintain-docs.yml@37d2c49251bc402852d301d9d5b42a105413f13e
     with:
       audience: ${{ matrix.audience }}

@@ -32,7 +32,7 @@ class Intelligence_Rest_Memory_Controller {
 				array(
 					'methods'             => WP_REST_Server::READABLE,
 					'callback'            => array( self::class, 'get_memory' ),
-					'permission_callback' => array( self::class, 'can_read' ),
+					'permission_callback' => array( self::class, 'can_read_memory' ),
 					'args'                => array(
 						'section' => array(
 							'type'              => 'string',
@@ -73,6 +73,25 @@ class Intelligence_Rest_Memory_Controller {
 		return Intelligence_Capabilities::can_read();
 	}
 
+	/**
+	 * Permission callback for reading MEMORY.md.
+	 *
+	 * MEMORY.md is an agent-layer Data Machine file, so the read follows Data
+	 * Machine's own memory permission (the same gate `memory:` refs hit through
+	 * `datamachine/get-agent-memory`). Without Data Machine the file is only
+	 * readable by site administrators.
+	 *
+	 * @param WP_REST_Request|null $request REST request.
+	 */
+	public static function can_read_memory( $request = null ): bool {
+		if ( ! self::can_read() ) {
+			return false;
+		}
+
+		$section = $request instanceof WP_REST_Request ? $request->get_param( 'section' ) : null;
+		return self::memory_permission( self::memory_input( is_string( $section ) ? $section : '' ) );
+	}
+
 	public static function can_manage(): bool {
 		return current_user_can( 'manage_options' );
 	}
@@ -83,22 +102,21 @@ class Intelligence_Rest_Memory_Controller {
 	 * Read MEMORY.md content (raw markdown).
 	 */
 	public static function get_memory( WP_REST_Request $request ): WP_REST_Response {
-		$agent_id = self::get_agent_id();
-		$section  = $request->get_param( 'section' );
+		$section = $request->get_param( 'section' );
+
+		$input = self::memory_input( is_string( $section ) ? $section : '' );
+
+		if ( ! self::memory_permission( $input ) ) {
+			return self::response( array( 'error' => 'You are not allowed to read agent memory.' ), 403 );
+		}
 
 		// Try Data Machine's ability if available.
 		$agent_memory_abilities = self::dm_abilities_class();
 		if ( null !== $agent_memory_abilities ) {
-			$input = array(
-				'agent_id' => $agent_id,
-				'file'     => 'MEMORY.md',
-			);
-
-			if ( ! empty( $section ) ) {
-				$input['section'] = $section;
+			$result = self::run_dm_memory_ability( 'datamachine/get-agent-memory', 'getMemory', $input );
+			if ( is_wp_error( $result ) ) {
+				return self::response( array( 'error' => $result->get_error_message() ), 'ability_invalid_permissions' === $result->get_error_code() ? 403 : 404 );
 			}
-
-			$result = call_user_func( array( $agent_memory_abilities, 'getMemory' ), $input ); // @phpstan-ignore argument.type
 
 			if ( ! empty( $result['success'] ) ) {
 				$content  = $result['content'] ?? '';
@@ -179,7 +197,10 @@ class Intelligence_Rest_Memory_Controller {
 				$input['section'] = $section;
 			}
 
-			$result = call_user_func( array( $agent_memory_abilities, 'updateMemory' ), $input ); // @phpstan-ignore argument.type
+			$result = self::run_dm_memory_ability( 'datamachine/update-agent-memory', 'updateMemory', $input );
+			if ( is_wp_error( $result ) ) {
+				return self::response( array( 'error' => $result->get_error_message() ), 'ability_invalid_permissions' === $result->get_error_code() ? 403 : 500 );
+			}
 
 			if ( ! empty( $result['success'] ) ) {
 				return new WP_REST_Response( array(
@@ -249,6 +270,71 @@ class Intelligence_Rest_Memory_Controller {
 		// PHPStan's lightweight WP stubs model only one constructor arg, but WordPress
 		// supports the `$status` argument and the runtime REST API depends on it.
 		return new WP_REST_Response( $data, $status ); // @phpstan-ignore arguments.count
+	}
+
+	/**
+	 * Build the Data Machine memory input for MEMORY.md.
+	 *
+	 * @param string $section Optional section name.
+	 * @return array
+	 */
+	private static function memory_input( string $section = '' ): array {
+		$input = array(
+			'agent_id' => self::get_agent_id(),
+			'file'     => 'MEMORY.md',
+		);
+
+		if ( '' !== $section ) {
+			$input['section'] = $section;
+		}
+
+		return $input;
+	}
+
+	/**
+	 * Whether the current principal may read the given agent memory file.
+	 *
+	 * Delegates to Data Machine's `checkMemoryPermission()` when Data Machine
+	 * is loaded; otherwise requires `manage_options`.
+	 *
+	 * @param array $input Data Machine memory input.
+	 */
+	private static function memory_permission( array $input ): bool {
+		$agent_memory_abilities = self::dm_abilities_class();
+		if ( null !== $agent_memory_abilities && is_callable( array( $agent_memory_abilities, 'checkMemoryPermission' ) ) ) {
+			return true === call_user_func( array( $agent_memory_abilities, 'checkMemoryPermission' ), $input ); // @phpstan-ignore argument.type
+		}
+
+		return current_user_can( 'manage_options' );
+	}
+
+	/**
+	 * Run a Data Machine memory ability with its permission check.
+	 *
+	 * Executes the registered ability so `WP_Ability::execute()` enforces its
+	 * permission callback. When the ability is not registered (Data Machine
+	 * loaded without the Abilities API registry), the same permission
+	 * callback runs before the static method.
+	 *
+	 * @param string $slug   Ability slug.
+	 * @param string $method Static method on AgentMemoryAbilities.
+	 * @param array  $input  Ability input.
+	 * @return array|WP_Error
+	 */
+	private static function run_dm_memory_ability( string $slug, string $method, array $input ) {
+		$ability = function_exists( 'wp_get_ability' ) ? wp_get_ability( $slug ) : null;
+		if ( $ability instanceof WP_Ability ) {
+			$result = $ability->execute( $input );
+			return is_wp_error( $result ) ? $result : ( is_array( $result ) ? $result : array() );
+		}
+
+		if ( ! self::memory_permission( $input ) ) {
+			return new WP_Error( 'ability_invalid_permissions', 'You are not allowed to access agent memory.' );
+		}
+
+		$agent_memory_abilities = (string) self::dm_abilities_class();
+		$result                 = call_user_func( array( $agent_memory_abilities, $method ), $input ); // @phpstan-ignore argument.type
+		return is_wp_error( $result ) ? $result : ( is_array( $result ) ? $result : array() );
 	}
 
 	/**

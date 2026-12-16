@@ -16,6 +16,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/../class-intelligence-mcp-limits.php';
+
 use Automattic\PhpMcpClient\Client\McpClient;
 
 require_once __DIR__ . '/../class-intelligence-config-values.php';
@@ -126,7 +128,15 @@ class Intelligence_DiscoverAbility {
 	 * @return array Discovery result.
 	 */
 	public static function execute( array $input ): array {
-		$agent_slug = $input['agent_slug'] ?? '';
+		$agent_slug  = $input['agent_slug'] ?? '';
+		$agent_error = Intelligence_Config::agent_slug_error( (string) $agent_slug );
+		if ( null !== $agent_error ) {
+			return array(
+				'success' => false,
+				'error'   => $agent_error->get_error_message(),
+			);
+		}
+
 		$config     = Intelligence_Config::get( $agent_slug );
 		$agent_slug = $config['agent_slug'] ?? $agent_slug;
 		$username   = $input['username'] ?? self::owner_login( $agent_slug );
@@ -490,7 +500,7 @@ class Intelligence_DiscoverAbility {
 	 * @return string Validated label, or ''.
 	 */
 	private static function extract_profile_field( string $text, array $labels, string $username, bool $single_record = true ): string {
-		$decoded = json_decode( $text, true );
+		$decoded = json_decode( $text, true, Intelligence_MCP_Limits::JSON_DEPTH );
 		if ( ! is_array( $decoded ) ) {
 			return '';
 		}
@@ -631,7 +641,7 @@ class Intelligence_DiscoverAbility {
 	 * from each item in the array.
 	 */
 	private static function extract_list_items( string $text): array {
-		$decoded = json_decode( $text, true );
+		$decoded = json_decode( $text, true, Intelligence_MCP_Limits::JSON_DEPTH );
 		if ( is_array( $decoded ) ) {
 			$list = self::find_item_list( $decoded );
 			if ( ! empty( $list ) ) {

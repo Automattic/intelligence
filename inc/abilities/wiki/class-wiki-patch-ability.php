@@ -41,6 +41,8 @@ class Intelligence_Wiki_Patch_Ability extends Intelligence_Wiki_Ability_Base {
 	protected static function config(): array {
 		return array(
 			'label'         => __( 'Patch Wiki Article', 'intelligence' ),
+			// Per-article checks on top of the type-level capability.
+			'write_targets' => array( 'target' => 'slug' ),
 			'description'   => __( 'Surgical find/replace against a wiki article\'s markdown. Requires a unique match — fails loudly on zero or multi match so callers pass enough context.', 'intelligence' ),
 			'input_schema'  => array(
 				'type'                 => 'object',

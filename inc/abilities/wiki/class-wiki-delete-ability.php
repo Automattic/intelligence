@@ -23,6 +23,11 @@ class Intelligence_Wiki_Delete_Ability extends Intelligence_Wiki_Ability_Base {
 	protected static function config(): array {
 		return array(
 			'label'         => __( 'Delete Wiki Article', 'intelligence' ),
+			// Per-article checks on top of the type-level capability.
+			'write_targets' => array(
+				'target'     => 'slug',
+				'target_cap' => 'delete_post',
+			),
 			'description'   => __( 'Trash a wiki article. Children are orphaned.', 'intelligence' ),
 			// Delete requires a higher capability than the other verbs.
 			'capability'    => 'delete_pages',

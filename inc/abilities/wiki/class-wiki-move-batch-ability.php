@@ -37,6 +37,12 @@ class Intelligence_Wiki_Move_Batch_Ability extends Intelligence_Wiki_Ability_Bas
 
 		return array(
 			'label'         => __( 'Move Wiki Articles (Batch)', 'intelligence' ),
+			// Per-article checks on top of the type-level capability.
+			'write_targets' => array(
+				'batch'  => 'moves',
+				'target' => 'slug',
+				'parent' => 'parent',
+			),
 			'description'   => __( 'Reparent many wiki articles in one call. Per-item error handling — one bad slug does not abort the batch.', 'intelligence' ),
 			'input_schema'  => array(
 				'type'                 => 'object',

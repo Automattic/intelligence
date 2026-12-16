@@ -292,12 +292,42 @@ abstract class Intelligence_Wiki_Ability_Base {
 	 */
 	public static function handle_tool_call( array $parameters, array $tool_def = array() ): array {
 		unset( $tool_def );
+		$targets = static::write_targets();
+		if ( null !== $targets && ! self::is_system_context() ) {
+			$allowed = self::authorize_write_input( $parameters, $targets );
+			if ( true !== $allowed ) {
+				return array(
+					'success'   => false,
+					'error'     => $allowed->get_error_message(),
+					'data'      => array(
+						'success'    => false,
+						'error_code' => $allowed->get_error_code(),
+						'message'    => $allowed->get_error_message(),
+					),
+					'tool_name' => static::TOOL_NAME,
+				);
+			}
+		}
 		$result = static::execute( $parameters );
 		return array(
 			'success'   => ! empty( $result['success'] ),
 			'data'      => $result,
 			'tool_name' => static::TOOL_NAME,
 		);
+	}
+
+	/**
+	 * Whether the call runs as the system (CLI, or cron with no acting user).
+	 *
+	 * System callers are authorized at their own entry point.
+	 */
+	private static function is_system_context(): bool {
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			return true;
+		}
+
+		return 0 === get_current_user_id()
+			&& ( ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) || doing_action( 'action_scheduler_run_queue' ) );
 	}
 
 	/**
@@ -402,7 +432,112 @@ abstract class Intelligence_Wiki_Ability_Base {
 		}
 
 		$capability = $config['capability'] ?? 'edit_pages';
-		return static fn(): bool => current_user_can( $capability );
+		$targets    = isset( $config['write_targets'] ) && is_array( $config['write_targets'] ) ? $config['write_targets'] : null;
+		if ( null === $targets ) {
+			return static fn(): bool => current_user_can( $capability );
+		}
+
+		return static function ( $input = null ) use ( $capability, $targets ) {
+			if ( ! current_user_can( $capability ) ) {
+				return false;
+			}
+
+			return self::authorize_write_input( is_array( $input ) ? $input : array(), $targets );
+		};
+	}
+
+	/**
+	 * Per-article write target map declared by the subclass config, if any.
+	 *
+	 * @return array|null
+	 */
+	public static function write_targets(): ?array {
+		$config = static::config();
+		return isset( $config['write_targets'] ) && is_array( $config['write_targets'] ) ? $config['write_targets'] : null;
+	}
+
+	/**
+	 * Authorize a write against the specific articles it touches.
+	 *
+	 * The type-level capability (`edit_pages` / `delete_pages`) says the
+	 * principal may write wiki articles in general; this checks the per-post
+	 * meta capabilities for the target article and the destination parent,
+	 * and `publish_pages` when the write sets a public or private status.
+	 * References that do not resolve are left to `execute()` to report.
+	 *
+	 * Internal callers (CLI, cron, pipelines, pending-action apply) call
+	 * `execute()` directly and are authorized at their own entry point.
+	 *
+	 * @param array $input   Ability input.
+	 * @param array $targets Write target map from `config()['write_targets']`:
+	 *                       `target` (input key naming the article), `target_cap`
+	 *                       (meta cap for it, default `edit_post`), `parent`
+	 *                       (input key naming the new parent), `status` (input key
+	 *                       for the requested status), `create_status` (true when
+	 *                       a new article gets the default status), `batch` (input
+	 *                       key holding a list of target/parent items).
+	 * @param int   $user_id Optional user to check instead of the current user.
+	 * @return true|\WP_Error
+	 */
+	public static function authorize_write_input( array $input, array $targets, int $user_id = 0 ) {
+		$can = static fn( string $cap, ...$args ): bool => $user_id > 0 ? user_can( $user_id, $cap, ...$args ) : current_user_can( $cap, ...$args );
+
+		if ( ! empty( $targets['batch'] ) ) {
+			$items        = $input[ $targets['batch'] ] ?? array();
+			$item_targets = $targets;
+			unset( $item_targets['batch'] );
+			foreach ( is_array( $items ) ? $items : array() as $item ) {
+				$allowed = self::authorize_write_input( is_array( $item ) ? $item : array(), $item_targets, $user_id );
+				if ( true !== $allowed ) {
+					return $allowed;
+				}
+			}
+			return true;
+		}
+
+		$target_id = 0;
+		$target    = (string) ( $targets['target'] ?? '' );
+		if ( '' !== $target && '' !== trim( (string) ( $input[ $target ] ?? '' ) ) ) {
+			$resolved = Intelligence_Wiki_Helpers::resolve_article_id( trim( (string) $input[ $target ] ) );
+			if ( ! is_wp_error( $resolved ) && (int) $resolved > 0 ) {
+				$target_id  = (int) $resolved;
+				$target_cap = (string) ( $targets['target_cap'] ?? 'edit_post' );
+				if ( ! $can( $target_cap, $target_id ) ) {
+					return new \WP_Error(
+						'intelligence_forbidden',
+						sprintf( 'delete_post' === $target_cap ? 'You are not allowed to delete wiki article #%d.' : 'You are not allowed to edit wiki article #%d.', $target_id )
+					);
+				}
+			}
+		}
+
+		$parent = (string) ( $targets['parent'] ?? '' );
+		$ref    = '' !== $parent ? trim( (string) ( $input[ $parent ] ?? '' ) ) : '';
+		if ( '' !== $ref && '0' !== $ref ) {
+			$resolved = Intelligence_Wiki_Helpers::resolve_article_id( $ref );
+			if ( ! is_wp_error( $resolved ) && (int) $resolved > 0 && ! $can( 'edit_post', (int) $resolved ) ) {
+				return new \WP_Error(
+					'intelligence_forbidden',
+					sprintf( 'You are not allowed to place articles under wiki article #%d.', (int) $resolved )
+				);
+			}
+		}
+
+		$status_key = (string) ( $targets['status'] ?? '' );
+		$status     = '';
+		if ( '' !== $status_key && isset( $input[ $status_key ] ) ) {
+			$status = (string) Intelligence_Wiki_Helpers::sanitize_write_status( $input[ $status_key ] );
+		} elseif ( ! empty( $targets['create_status'] ) && 0 === $target_id ) {
+			$status = Intelligence_Wiki_Helpers::resolve_create_status( $input );
+		}
+		if ( in_array( $status, array( 'publish', 'future', 'private' ), true ) && ! $can( 'publish_pages' ) ) {
+			return new \WP_Error(
+				'intelligence_forbidden',
+				sprintf( 'You are not allowed to set wiki articles to %s.', $status )
+			);
+		}
+
+		return true;
 	}
 
 	/**

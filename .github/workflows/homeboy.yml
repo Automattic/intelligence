@@ -12,10 +12,9 @@ concurrency:
   group: homeboy-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Read-only by default; jobs that publish review results grant writes below.
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+  contents: read
 
 jobs:
   homeboy:
@@ -24,34 +23,38 @@ jobs:
     # branches in this repository. Standalone and core tests still run on forks.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
     strategy:
       fail-fast: false
       matrix:
         command: [review lint]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
       - name: Checkout Docs Agent producer
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Automattic/docs-agent
           ref: 37d2c49251bc402852d301d9d5b42a105413f13e
           path: .docs-agent-producer
 
       - name: Checkout WP Codebox producer
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Automattic/wp-codebox
-          ref: v0.12.23
+          ref: a2b02cd99ba645ba2250bf58c943bdd1eb13e690 # v0.12.23
           path: .wp-codebox-producer
 
       - name: Validate Docs Agent workflow contract
         run: php tests/docs-agent-native-workflow-contract.php .docs-agent-producer .wp-codebox-producer
 
       - name: Lint Docs Agent workflow
-        uses: docker://rhysd/actionlint:1.7.7
+        uses: docker://rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 # 1.7.7
         with:
           args: .github/workflows/docs-agent.yml
 
@@ -60,14 +63,14 @@ jobs:
 
       - name: Generate app token
         id: app-token
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
         continue-on-error: true
         with:
           app-id: ${{ secrets.HOMEBOY_APP_ID }}
           private-key: ${{ secrets.HOMEBOY_APP_PRIVATE_KEY }}
 
       - name: Run Homeboy ${{ matrix.command }}
-        uses: Extra-Chill/homeboy-action@v2
+        uses: Extra-Chill/homeboy-action@f703ee36a8cfbe77cf94ece5cb02a05c04f2ec94 # v2.29.3
         with:
           commands: ${{ matrix.command }}
           app-token: ${{ steps.app-token.outputs.token || '' }}
@@ -79,7 +82,7 @@ jobs:
     name: Standalone tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # The manifest declares tests that need a cross-plugin checkout, so this
       # fallback gate resolves the same declaration the test runner does rather
       # than skipping those entries. The revision lives only in homeboy.json.
@@ -96,12 +99,12 @@ jobs:
             exit 1
           fi
           echo "revision=${revision}" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Automattic/agents-api
           ref: ${{ steps.agents-api.outputs.revision }}
           path: .homeboy-dependencies/agents-api
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.3'
       - run: composer install --no-interaction --prefer-dist
@@ -128,9 +131,9 @@ jobs:
           --health-timeout=5s
           --health-retries=5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Checkout WordPress core test runner
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: WordPress/wordpress-develop
           ref: '6.9'

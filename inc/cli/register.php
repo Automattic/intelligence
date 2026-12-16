@@ -142,6 +142,12 @@ function intelligence_cli_config_synopsis(): array {
 		'default'     => 'table',
 		'options'     => array( 'table', 'json' ),
 	);
+	$synopsis[] = array(
+		'name'        => 'reveal',
+		'type'        => 'flag',
+		'description' => 'Print stored credentials (headers, env, proxy and URL credentials) instead of redacting them.',
+		'optional'    => true,
+	);
 
 	return $synopsis;
 }

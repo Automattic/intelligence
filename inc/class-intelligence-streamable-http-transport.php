@@ -17,6 +17,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 use Automattic\PhpMcpClient\Transport\AbstractTransport;
 use Automattic\PhpMcpClient\Exception\TransportException;
 
+require_once __DIR__ . '/class-intelligence-mcp-limits.php';
+
 class Intelligence_Streamable_Http_Transport extends AbstractTransport {
 
 	private string $url;
@@ -117,6 +119,12 @@ class Intelligence_Streamable_Http_Transport extends AbstractTransport {
 		}
 
 		$status = (int) wp_remote_retrieve_response_code( $response );
+		if ( $status >= 300 && $status < 400 ) {
+			// MCP endpoints answer in place; a redirect is never followed, so
+			// request headers (including Authorization) stay with this origin.
+			$this->diagnostics['http_status'] = $status;
+			$this->fail( 'http_redirect', sprintf( 'Streamable HTTP MCP endpoint answered with a redirect (HTTP %d); redirects are not followed. Configure the final endpoint URL.', $status ) );
+		}
 		if ( $status < 200 || $status >= 300 ) {
 			$this->diagnostics['http_status'] = $status;
 			$this->fail( in_array( $status, array( 401, 403 ), true ) ? 'http_auth_failure' : 'http_failure', sprintf( 'Streamable HTTP MCP request failed with HTTP %d.', abs( $status ) ) );
@@ -128,7 +136,12 @@ class Intelligence_Streamable_Http_Transport extends AbstractTransport {
 			$this->session_id = $session_id;
 		}
 
-		$body = trim( (string) wp_remote_retrieve_body( $response ) );
+		$body = (string) wp_remote_retrieve_body( $response );
+		$max  = Intelligence_MCP_Limits::max_response_bytes();
+		if ( strlen( $body ) > $max ) {
+			$this->fail( 'response_too_large', Intelligence_MCP_Limits::oversized_message( $max ) );
+		}
+		$body = trim( $body );
 		if ( '' === $body ) {
 			return;
 		}
@@ -139,7 +152,7 @@ class Intelligence_Streamable_Http_Transport extends AbstractTransport {
 		}
 
 		foreach ( $messages as $json ) {
-			if ( null === json_decode( $json, true ) && JSON_ERROR_NONE !== json_last_error() ) {
+			if ( null === json_decode( $json, true, Intelligence_MCP_Limits::JSON_DEPTH ) && JSON_ERROR_NONE !== json_last_error() ) {
 				$this->fail( 'mcp_protocol_failure', 'Streamable HTTP MCP response was not valid JSON-RPC.' );
 			}
 			$this->messages[] = $json;
@@ -163,9 +176,15 @@ class Intelligence_Streamable_Http_Transport extends AbstractTransport {
 	 */
 	private function post( array $headers, string $message, float $timeout ) {
 		$args = array(
-			'headers' => $headers,
-			'body'    => $message,
-			'timeout' => $timeout,
+			'headers'             => $headers,
+			'body'                => $message,
+			'timeout'             => $timeout,
+			// Never follow redirects: core would replay every header,
+			// including Authorization, to the redirect target.
+			'redirection'         => 0,
+			// One byte past the limit lets send() tell a full body from an oversized one.
+			'limit_response_size' => Intelligence_MCP_Limits::max_response_bytes() + 1,
+			'reject_unsafe_urls'  => $this->reject_unsafe_urls(),
 		);
 
 		if ( null === $this->proxy ) {
@@ -200,6 +219,30 @@ class Intelligence_Streamable_Http_Transport extends AbstractTransport {
 		} finally {
 			remove_action( 'http_api_curl', $handler, 10 );
 		}
+	}
+
+	/**
+	 * Whether the endpoint must be a public, safe URL.
+	 *
+	 * Defaults to true. With an explicit proxy the proxy resolves the host, so
+	 * local validation is skipped by default. Hosts that serve MCP from a
+	 * private address can opt out with the filter.
+	 */
+	private function reject_unsafe_urls(): bool {
+		$reject = null === $this->proxy;
+		if ( function_exists( 'apply_filters' ) ) {
+			/**
+			 * Filters whether Streamable HTTP MCP requests reject unsafe (private or local) URLs.
+			 *
+			 * @since 1.1.5
+			 *
+			 * @param bool   $reject Whether to pass `reject_unsafe_urls` to the HTTP API.
+			 * @param string $url    MCP endpoint URL.
+			 */
+			$reject = (bool) apply_filters( 'intelligence_streamable_http_reject_unsafe_urls', $reject, $this->url );
+		}
+
+		return $reject;
 	}
 
 	/**

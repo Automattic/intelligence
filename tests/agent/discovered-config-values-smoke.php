@@ -84,6 +84,10 @@ namespace {
 			unset( $slug );
 			$GLOBALS['intel_dcv_config'] = array_merge( $GLOBALS['intel_dcv_config'], $values );
 		}
+		public static function agent_slug_error( string $slug ): ?WP_Error {
+			unset( $slug );
+			return null;
+		}
 	}
 
 	class Intelligence_Context_Client {

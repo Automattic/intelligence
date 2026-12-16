@@ -9,7 +9,8 @@
           {
             "type": "github",
             "repo": "Extra-Chill/data-machine",
-            "plugin_slug": "data-machine"
+            "plugin_slug": "data-machine",
+            "revision": "3c7758b94c77212489e47c733a71135177115a2e"
           },
           {
             "type": "github",

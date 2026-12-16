@@ -13,6 +13,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 // phpcs:disable WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec -- Context MCP bridging intentionally reaches the host shell after an explicit host capability check.
 
+if ( ! class_exists( 'Intelligence_Command_Server_Policy' ) ) {
+	require_once __DIR__ . '/class-intelligence-command-server-policy.php';
+}
+require_once __DIR__ . '/class-intelligence-mcp-limits.php';
+
 /**
  * Host-side MCP bridge lifecycle helpers.
  */
@@ -198,6 +203,7 @@ class Intelligence_Context_Bridge_Manager {
 				'--server-key=' . escapeshellarg( $cache_key ),
 				'--state-dir=' . escapeshellarg( $bridge_dir ),
 				'--instance-token=' . escapeshellarg( bin2hex( random_bytes( 16 ) ) ),
+				'--max-frame-bytes=' . (int) Intelligence_MCP_Limits::max_response_bytes(),
 				'--child-env-stdin',
 			);
 
@@ -601,7 +607,9 @@ class Intelligence_Context_Bridge_Manager {
 	 * Build command, args and environment for a direct stdio subprocess.
 	 *
 	 * Env vars are returned as a proc_open environment, never as command
-	 * arguments, so credentials do not appear in process listings.
+	 * arguments, so credentials do not appear in process listings. Only the
+	 * allowlisted proxy variables are taken from `$proxy`, and loader or
+	 * interpreter variables are dropped from both maps.
 	 *
 	 * @param string $command  The MCP server command.
 	 * @param array  $args     Command arguments.
@@ -610,14 +618,9 @@ class Intelligence_Context_Bridge_Manager {
 	 * @return array [ command, args, env|null ] tuple.
 	 */
 	public static function build_spawn_command( string $command, array $args, array $proxy, array $auth_env = array() ): array {
-		$env_vars = array();
-
-		foreach ( array_merge( $proxy, $auth_env ) as $key => $value ) {
-			if ( ! is_string( $key ) || ! preg_match( '/^[A-Za-z_][A-Za-z0-9_]*$/', $key ) ) {
-				continue;
-			}
-			$env_vars[ $key ] = (string) $value;
-		}
+		$env_vars = Intelligence_Command_Server_Policy::child_env(
+			array_merge( Intelligence_Command_Server_Policy::proxy_env( $proxy ), $auth_env )
+		);
 
 		if ( empty( $env_vars ) ) {
 			return array( $command, $args, null );
@@ -667,12 +670,7 @@ class Intelligence_Context_Bridge_Manager {
 			$env = array_merge( $env, $decoded );
 		}
 
-		$upstream_env = array();
-		foreach ( $env as $key => $value ) {
-			if ( is_string( $key ) && preg_match( '/^[A-Za-z_][A-Za-z0-9_]*$/', $key ) && is_scalar( $value ) ) {
-				$upstream_env[ $key ] = (string) $value;
-			}
-		}
+		$upstream_env = Intelligence_Command_Server_Policy::child_env( $env );
 
 		$proxy_env = array();
 		foreach ( array( 'HTTPS_PROXY', 'HTTP_PROXY' ) as $key ) {
@@ -783,6 +781,60 @@ class Intelligence_Context_Bridge_Manager {
 	}
 
 	/**
+	 * Stop every bridge spawned from this plugin install and remove its state.
+	 *
+	 * Used on deactivation and uninstall. The state directory can be shared by
+	 * several WordPress installs on one host, so a bridge is only stopped when
+	 * its argv carries this install's bridge script path plus the recorded
+	 * server key and instance token. Other installs' bridges and state files
+	 * are left untouched.
+	 *
+	 * @return int Number of bridges stopped.
+	 */
+	public static function stop_owned_bridges(): int {
+		if ( ! self::has_process_runtime() || ! self::has_signal_runtime() ) {
+			return 0;
+		}
+
+		$bridge_dir  = self::bridge_state_dir();
+		$host_bridge = self::resolve_bridge_host_path();
+		if ( null === $bridge_dir || null === $host_bridge || ! is_dir( $bridge_dir ) ) {
+			return 0;
+		}
+
+		$stopped = 0;
+		foreach ( (array) glob( $bridge_dir . '/mcp-bridge-*.json' ) as $state_file ) {
+			$state = json_decode( (string) file_get_contents( (string) $state_file ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Host bridge state file.
+			if ( ! is_array( $state ) || empty( $state['pid'] ) || ! is_string( $state['serverKey'] ?? null ) || ! is_string( $state['instanceToken'] ?? null ) ) {
+				continue;
+			}
+
+			$pid        = (int) $state['pid'];
+			$server_key = $state['serverKey'];
+			$token      = $state['instanceToken'];
+			$args       = self::read_process_args( $pid );
+			if ( ! is_array( $args ) || ! in_array( $host_bridge, $args, true ) || ! self::process_args_match_bridge( $args, $server_key, $token ) ) {
+				continue;
+			}
+
+			if ( ! self::terminate_owned_bridge( $pid, $server_key, $token ) ) {
+				continue;
+			}
+
+			++$stopped;
+			self::remove_bridge_state( (string) $state_file );
+			foreach ( array( '.lock', '.startup.log' ) as $suffix ) {
+				$sibling = "{$bridge_dir}/mcp-bridge-{$server_key}{$suffix}";
+				if ( is_file( $sibling ) ) {
+					shell_exec( 'rm -f ' . escapeshellarg( $sibling ) );
+				}
+			}
+		}
+
+		return $stopped;
+	}
+
+	/**
 	 * Remove a bridge state file from the host filesystem.
 	 */
 	private static function remove_bridge_state( string $state_file ): void {
@@ -869,7 +921,7 @@ class Intelligence_Context_Bridge_Manager {
 	 * Whether this host can manage long-lived MCP bridge processes.
 	 */
 	private static function has_process_runtime(): bool {
-		return Intelligence_Environment::has_shell();
+		return Intelligence_Command_Server_Policy::can_spawn_commands();
 	}
 
 	/**

@@ -60,7 +60,9 @@ wp intelligence read https://github.com/example-org/example-repo/issues/42
 | `server_label` | `Context Server` | Display name. |
 | `hydration_hosts` | host of `url` | Hosts that MCP fetch steps may read full content from for result items. Either a list (`["example.com", "*.example.org"]`) or a map from provider slug (or `*`) to a list. `*.domain` matches subdomains only. IPs, ports, and paths are rejected. Stdio servers hydrate nothing unless this key is set. |
 
-The `intelligence_streamable_http_headers` and `intelligence_bridge_spawn_env` filters let plugins adjust headers and process environment at connect time. The `intelligence_provider_hydration_hosts` filter adjusts the resolved hydration host list per server and provider.
+The `intelligence_streamable_http_headers` and `intelligence_bridge_spawn_env` filters let plugins adjust headers and process environment at connect time.
+
+Streamable HTTP requests do not follow redirects (a 3xx answer is a connection error; configure the final URL) and reject private or local addresses unless the server uses a `proxy_url`. Hosts that serve MCP from a private address can allow it with the `intelligence_streamable_http_reject_unsafe_urls` filter. Every transport stops reading a single MCP message at 16 MiB; adjust the limit with `intelligence_mcp_max_response_bytes`. The `intelligence_provider_hydration_hosts` filter adjusts the resolved hydration host list per server and provider.
 
 ## Auth safety
 
@@ -70,13 +72,15 @@ The `intelligence_streamable_http_headers` and `intelligence_bridge_spawn_env` f
 
 ## Stdio servers and the bridge
 
-`stdio` servers run as local processes, so PHP must be allowed to start processes. By default, Intelligence starts a fresh stdio process for each request, which is slow because every request pays the server's startup cost.
-
-When the host reports shell access, Intelligence uses a warm bridge instead. A plugin or mu-plugin turns this on:
+`stdio` servers run as local processes, so they only start when the host reports shell access. A plugin or mu-plugin turns this on:
 
 ```php
 add_filter( 'intelligence_host_has_shell', '__return_true' );
 ```
+
+Without it, stdio servers fail with `command_servers_unavailable`; use a `streamable-http` server instead. Command servers also stay off when `DISALLOW_FILE_MODS` or the `INTELLIGENCE_DISALLOW_COMMAND_SERVERS` constant is true; the `intelligence_disallow_command_servers` filter overrides both.
+
+Saving `command`, `args`, `env` or `proxy` through `PUT /config`, `intelligence/update-config` or agent provisioning requires `manage_network_options` on multisite (`manage_options` on a single site); WP-CLI is always allowed. `proxy` accepts only `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and `ALL_PROXY` (any case), plus the `http`/`https` URL aliases. `env` and spawn-environment names that change how a program or its runtime loads (`PATH`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`, `BASH_ENV`, `PYTHON*` and similar) are rejected on save and dropped at spawn time.
 
 With shell access, Intelligence starts `bin/mcp-bridge.mjs` (Node.js) per server key. The bridge listens on a local TCP port, starts one upstream MCP process per connected PHP client, and keeps a few processes warm so later requests skip the startup cost. If the bridge cannot start, Intelligence falls back to a direct stdio process for that request.
 
@@ -90,6 +94,7 @@ With shell access, Intelligence starts `bin/mcp-bridge.mjs` (Node.js) per server
 | `--exit-idle` | `900` s | Exit the bridge when no clients connect. |
 | `--warm` | `3` | Upstream processes kept ready. |
 | `--state-dir` | `~/.intelligence` | Where the state file (PID, port, and client auth token) is written. |
+| `--max-frame-bytes` | `16777216` | Largest single upstream message; a longer line closes that connection. |
 
 Intelligence starts and manages the bridge for you; you do not need to run it by hand. Use the `intelligence_bridge_state_dir` filter to move its state directory.
 

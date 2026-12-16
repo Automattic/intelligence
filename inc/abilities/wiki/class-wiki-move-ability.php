@@ -23,6 +23,11 @@ class Intelligence_Wiki_Move_Ability extends Intelligence_Wiki_Ability_Base {
 	protected static function config(): array {
 		return array(
 			'label'         => __( 'Move Wiki Article', 'intelligence' ),
+			// Per-article checks on top of the type-level capability.
+			'write_targets' => array(
+				'target' => 'slug',
+				'parent' => 'parent',
+			),
 			'description'   => __( 'Reparent a wiki article under a new parent.', 'intelligence' ),
 			'input_schema'  => array(
 				'type'                 => 'object',

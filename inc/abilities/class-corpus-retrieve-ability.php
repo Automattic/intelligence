@@ -105,6 +105,13 @@ class Intelligence_Corpus_Retrieve_Ability extends Intelligence_Wiki_Ability_Bas
 			);
 		}
 
+		if ( class_exists( 'Intelligence_Config' ) && ! Intelligence_Config::can_access_agent_slug( (string) ( $input['agent_slug'] ?? '' ) ) ) {
+			return array(
+				'success' => false,
+				'message' => 'You are not allowed to use this agent.',
+			);
+		}
+
 		$limit     = max( 1, min( 50, (int) ( $input['limit'] ?? 10 ) ) );
 		$corpora   = self::resolve_corpora( $input );
 		$wiki_root = self::scoped_wiki_brain_root( $input );

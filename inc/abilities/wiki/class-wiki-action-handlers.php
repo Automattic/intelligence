@@ -112,7 +112,8 @@ class Intelligence_Wiki_Action_Handlers {
 	 * @since 1.0.0
 	 *
 	 * @param array  $payload  Stored PendingAction payload.
-	 * @param string $decision accepted|rejected (unused — gate is symmetric).
+	 * @param string $decision accepted|rejected. Accepting also re-checks the
+	 *                         parent and status the replayed input sets.
 	 * @param int    $user_id  Resolving user id (0 if unauthenticated).
 	 * @return bool|\WP_Error True on allow, WP_Error with explanation on deny.
 	 */
@@ -130,11 +131,16 @@ class Intelligence_Wiki_Action_Handlers {
 
 		$required_cap = 'wiki_delete' === $kind ? 'delete_post' : 'edit_post';
 
-		if ( $user_id > 0 ) {
-			if ( user_can( $user_id, $required_cap, $post_id ) ) {
-				return true;
+		$allowed = $user_id > 0 ? user_can( $user_id, $required_cap, $post_id ) : current_user_can( $required_cap, $post_id );
+		if ( $allowed ) {
+			// The replayed input may also name a new parent or status; the
+			// resolving user must be allowed those too.
+			$class       = self::KIND_CLASS_MAP[ $kind ] ?? '';
+			$apply_input = isset( $payload['apply_input'] ) && is_array( $payload['apply_input'] ) ? $payload['apply_input'] : array();
+			$targets     = '' !== $class ? ( $class::write_targets() ?? array() ) : array();
+			if ( ! empty( $targets ) && 'accepted' === $decision ) {
+				return Intelligence_Wiki_Ability_Base::authorize_write_input( $apply_input, $targets, $user_id );
 			}
-		} elseif ( current_user_can( $required_cap, $post_id ) ) {
 			return true;
 		}
 

@@ -63,8 +63,8 @@ class Intelligence_MCP_Command {
 				'mode'      => $is_two_step ? 'two-step' : 'direct',
 				'transport' => $config['transport'] ?? 'stdio',
 				'command'   => $config['command'] ?? '',
-				'url'       => $config['url'] ?? '',
-				'auth_url'  => $config['auth_url'] ?? '',
+				'url'       => Intelligence_Config_Redaction::redact_url_credentials( (string) ( $config['url'] ?? '' ) ),
+				'auth_url'  => Intelligence_Config_Redaction::redact_url_credentials( (string) ( $config['auth_url'] ?? '' ) ),
 			);
 		}
 

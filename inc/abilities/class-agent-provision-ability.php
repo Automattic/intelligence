@@ -166,6 +166,18 @@ class Intelligence_AgentProvisionAbility {
 			$agent = $owner_id ? $agents_repo->get_by_owner_id( $owner_id ) : null;
 		}
 
+		if ( isset( $config_updates['context_servers'] ) ) {
+			require_once dirname( __DIR__ ) . '/class-intelligence-command-server-policy.php';
+			$existing_servers = $agent['agent_config']['intelligence']['context_servers'] ?? array();
+			$process_error    = Intelligence_Command_Server_Policy::context_servers_write_error( $existing_servers, $config_updates['context_servers'] );
+			if ( null !== $process_error ) {
+				return array(
+					'success' => false,
+					'error'   => $process_error,
+				);
+			}
+		}
+
 		if ( $agent && ! empty( $agent['agent_slug'] ) ) {
 			$agent_slug = (string) $agent['agent_slug'];
 			$agent_id   = (int) $agent['agent_id'];

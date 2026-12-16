@@ -9,6 +9,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-intelligence-mcp-limits.php';
+
 /**
  * Decode provider payloads from common MCP response wrapper shapes.
  */
@@ -27,7 +29,7 @@ final class Intelligence_MCP_Response {
 		if ( is_array( $raw ) ) {
 			$data = $raw;
 		} elseif ( is_string( $raw ) && '' !== trim( $raw ) ) {
-			$data = json_decode( $raw, true );
+			$data = json_decode( $raw, true, Intelligence_MCP_Limits::JSON_DEPTH );
 			if ( ! is_array( $data ) ) {
 				return array();
 			}
@@ -36,7 +38,7 @@ final class Intelligence_MCP_Response {
 		}
 
 		if ( isset( $data['content'] ) && is_array( $data['content'] ) && isset( $data['content'][0]['text'] ) ) {
-			$inner = json_decode( (string) $data['content'][0]['text'], true );
+			$inner = json_decode( (string) $data['content'][0]['text'], true, Intelligence_MCP_Limits::JSON_DEPTH );
 			if ( is_array( $inner ) ) {
 				$data = $inner;
 			}

@@ -63,6 +63,7 @@ function did_action( string $hook ): bool {
 }
 
 require_once dirname( __DIR__, 2 ) . '/inc/read/class-intelligence-read-envelope.php';
+require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-config.php';
 require_once dirname( __DIR__, 2 ) . '/inc/abilities/class-read-ability.php';
 require_once dirname( __DIR__, 2 ) . '/inc/cli/class-intelligence-command.php';
 

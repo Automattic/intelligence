@@ -25,6 +25,11 @@ class Intelligence_Wiki_Observe_Ability extends Intelligence_Wiki_Ability_Base {
 	protected static function config(): array {
 		return array(
 			'label'         => __( 'Append Wiki Observation', 'intelligence' ),
+			// Per-article checks on top of the type-level capability.
+			'write_targets' => array(
+				'status'        => 'status',
+				'create_status' => true,
+			),
 			'description'   => __( 'Append an immutable observation atom sourced from one URL observed on a specific date.', 'intelligence' ),
 			'input_schema'  => array(
 				'type'                 => 'object',

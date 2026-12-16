@@ -23,14 +23,17 @@ tests_add_filter(
 
 		require_once $plugin_dir . '/inc/class-intelligence-runtime-capabilities.php';
 		require_once $plugin_dir . '/inc/class-intelligence-capabilities.php';
+		require_once $plugin_dir . '/inc/class-intelligence-access-provenance.php';
 		require_once $plugin_dir . '/inc/wiki/class-intelligence-wiki-post-type.php';
 		require_once $plugin_dir . '/inc/wiki/class-intelligence-wiki-taxonomies.php';
 		require_once $plugin_dir . '/inc/wiki/class-intelligence-wiki-public-read-policy.php';
 		require_once $plugin_dir . '/inc/wiki/class-intelligence-wiki-private-access.php';
+		require_once $plugin_dir . '/inc/wiki/class-intelligence-wiki-related-access.php';
 		require_once $plugin_dir . '/inc/ability/class-intelligence-ability-invoker.php';
 		Intelligence_Wiki_Post_Type::register();
 		Intelligence_Wiki_Taxonomies::register();
 		Intelligence_Wiki_Private_Access::register();
+		Intelligence_Wiki_Related_Access::register();
 		add_action(
 			'wp_abilities_api_categories_init',
 			static function (): void {

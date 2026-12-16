@@ -11,7 +11,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 // phpcs:disable WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_fclose,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents,WordPress.WP.AlternativeFunctions.unlink_unlink -- Direct process pipes and the local ownership file are outside WP_Filesystem and HTTP APIs.
 
+use Automattic\PhpMcpClient\Exception\TransportException;
 use Automattic\PhpMcpClient\Transport\StdioTransport;
+
+require_once __DIR__ . '/class-intelligence-mcp-limits.php';
+if ( ! class_exists( 'Intelligence_Command_Server_Policy' ) ) {
+	require_once __DIR__ . '/class-intelligence-command-server-policy.php';
+}
 
 /**
  * Prevent direct MCP fallback children from extending the caller deadline.
@@ -21,6 +27,8 @@ class Intelligence_Managed_Stdio_Transport extends StdioTransport {
 	private float $request_deadline    = 0.0;
 	private string $group_state_file   = '';
 	private array $cleanup_diagnostics = array();
+	private string $frame_buffer       = '';
+	private int $max_message_bytes     = 0;
 
 	private const CLEANUP_DEADLOCK_TIMEOUT_SECONDS = 10.0;
 	private const CLEANUP_GRACE_TIMEOUT_SECONDS    = 0.1;
@@ -48,6 +56,131 @@ class Intelligence_Managed_Stdio_Transport extends StdioTransport {
 		}
 
 		parent::__construct( $command, $args, $env );
+	}
+
+	/**
+	 * Start the configured command only when the host command-server gate allows it.
+	 *
+	 * @throws TransportException When command servers are not allowed on this host.
+	 */
+	public function connect(): void {
+		if ( ! Intelligence_Command_Server_Policy::can_spawn_commands() ) {
+			throw new TransportException( Intelligence_Command_Server_Policy::spawn_denied_message() ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception message, not rendered output.
+		}
+
+		$this->max_message_bytes = Intelligence_MCP_Limits::max_response_bytes();
+		$this->frame_buffer      = '';
+		parent::connect();
+	}
+
+	/**
+	 * Read one newline-delimited message, bounded by the configured maximum size.
+	 *
+	 * @param float|null $timeout Seconds to wait; null waits indefinitely.
+	 * @return string|null Message, or null on timeout.
+	 * @throws TransportException On process exit, read failure or an oversized message.
+	 */
+	public function receive( ?float $timeout = null ): ?string {
+		$pipes = $this->transport_property_value( 'pipes' );
+		if ( ! $this->connected || ! is_array( $pipes ) ) {
+			throw new TransportException( 'Transport is not connected' );
+		}
+
+		$max         = $this->max_message_bytes > 0 ? $this->max_message_bytes : Intelligence_MCP_Limits::max_response_bytes();
+		$newline_pos = strpos( $this->frame_buffer, "\n" );
+		if ( false !== $newline_pos ) {
+			return $this->extract_frame( $newline_pos, $max );
+		}
+
+		$stdout = $pipes[1];
+		$stderr = $pipes[2];
+		$start  = microtime( true );
+		while ( true ) {
+			$read   = array( $stdout, $stderr );
+			$write  = null;
+			$except = null;
+			$sec    = null;
+			$usec   = null;
+			if ( null !== $timeout ) {
+				$remaining = $timeout - ( microtime( true ) - $start );
+				if ( $remaining <= 0 ) {
+					return null;
+				}
+				$sec  = (int) floor( $remaining );
+				$usec = (int) ( ( $remaining - $sec ) * 1000000 );
+			}
+
+			$ready = @stream_select( $read, $write, $except, $sec, $usec );
+			if ( false === $ready ) {
+				throw new TransportException( 'stream_select failed' );
+			}
+			if ( 0 === $ready ) {
+				return null;
+			}
+
+			if ( in_array( $stderr, $read, true ) ) {
+				$this->discard_stderr( $stderr );
+			}
+
+			$chunk = fread( $stdout, 65536 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Process pipe.
+			if ( false === $chunk ) {
+				throw new TransportException( 'Failed to read from MCP server stdout' );
+			}
+			if ( '' === $chunk ) {
+				$process = $this->transport_property_value( 'process' );
+				if ( is_resource( $process ) ) {
+					$status = proc_get_status( $process );
+					if ( ! $status['running'] ) {
+						throw new TransportException( 'MCP server process terminated unexpectedly' );
+					}
+				}
+				usleep( 1000 );
+				continue;
+			}
+
+			// Search only the new chunk: the buffer before it has no newline.
+			$offset              = strlen( $this->frame_buffer );
+			$this->frame_buffer .= $chunk;
+			$newline_pos         = strpos( $this->frame_buffer, "\n", $offset );
+			if ( false !== $newline_pos ) {
+				return $this->extract_frame( $newline_pos, $max );
+			}
+			if ( strlen( $this->frame_buffer ) > $max ) {
+				$this->fail_oversized( $max );
+			}
+		}
+	}
+
+	/** Return the first buffered message. */
+	private function extract_frame( int $newline_pos, int $max ): string {
+		if ( $newline_pos > $max ) {
+			$this->fail_oversized( $max );
+		}
+		$message            = substr( $this->frame_buffer, 0, $newline_pos );
+		$this->frame_buffer = substr( $this->frame_buffer, $newline_pos + 1 );
+
+		return rtrim( $message, "\r" );
+	}
+
+	/**
+	 * Stop the child after an oversized message; its framing cannot be recovered.
+	 *
+	 * @throws TransportException Always.
+	 */
+	private function fail_oversized( int $max ): void {
+		$this->frame_buffer = '';
+		$this->disconnect();
+		throw new TransportException( Intelligence_MCP_Limits::oversized_message( $max ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception message, not rendered output.
+	}
+
+	/** Discard available stderr in bounded reads so a chatty child cannot block or grow memory. */
+	private function discard_stderr( $stderr ): void {
+		for ( $i = 0; $i < 64; $i++ ) {
+			$chunk = fread( $stderr, 65536 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Process pipe.
+			if ( false === $chunk || '' === $chunk ) {
+				return;
+			}
+		}
 	}
 
 	/** Set the absolute request deadline that caps the cleanup watchdog. */
@@ -104,6 +237,7 @@ class Intelligence_Managed_Stdio_Transport extends StdioTransport {
 		}
 		$this->set_transport_property( 'process', null );
 		$this->set_transport_property( 'read_buffer', '' );
+		$this->frame_buffer = '';
 		$this->set_transport_property( 'connected', false );
 		if ( '' !== $this->group_state_file ) {
 			@unlink( $this->group_state_file );

@@ -88,6 +88,9 @@ function intelligence_bootstrap(): void {
 	// REST reads for visitors who cannot view the private corpus.
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-private-access.php';
 	Intelligence_Wiki_Private_Access::register();
+	// Attachments, comments, child pages, and author lists of wiki posts follow the same read policy.
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-related-access.php';
+	Intelligence_Wiki_Related_Access::register();
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/frontend/class-intelligence-frontend-contracts.php';
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-brains.php';
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-brain-backfill-saturation.php';
@@ -165,6 +168,7 @@ function intelligence_bootstrap(): void {
 
 	// Source registry — must load before abilities and tools.
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-config-values.php';
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-config-redaction.php';
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-sources.php';
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-provider-diagnostics.php';
 
@@ -362,6 +366,19 @@ function intelligence_bootstrap(): void {
 add_action( 'plugins_loaded', 'intelligence_bootstrap', 20 );
 
 require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/register-system-tasks.php';
+
+/**
+ * Stop bridge processes and scheduled work started by this install.
+ *
+ * @since 1.1.5
+ */
+function intelligence_deactivate(): void {
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-environment.php';
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-context-bridge-manager.php';
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-uninstaller.php';
+	Intelligence_Uninstaller::deactivate();
+}
+register_deactivation_hook( __FILE__, 'intelligence_deactivate' );
 
 /**
  * Register WP-CLI commands (always available when WP-CLI is running).

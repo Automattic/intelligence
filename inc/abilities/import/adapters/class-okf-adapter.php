@@ -154,10 +154,7 @@ class Intelligence_OKF_Adapter implements Intelligence_Import_Adapter_Interface 
 			$parent_path = '' === $parent_path ? $default_parent_path : $default_parent_path . '/' . $parent_path;
 		}
 
-		$status = self::metadata_string( $wordpress, 'status' );
-		if ( '' === $status ) {
-			$status = $default_status;
-		}
+		$status = Intelligence_Import_Path_Guard::bound_status( self::metadata_string( $wordpress, 'status' ), $default_status );
 
 		$frontmatter = array(
 			'okf_type'        => (string) $doc['type'],

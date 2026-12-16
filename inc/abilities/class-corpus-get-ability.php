@@ -119,7 +119,15 @@ class Intelligence_Corpus_Get_Ability {
 			);
 		}
 
-		$corpus = Intelligence_Corpus_Config::get( $slug, (string) ( $input['agent_slug'] ?? '' ) );
+		$agent_slug = (string) ( $input['agent_slug'] ?? '' );
+		if ( ! Intelligence_Config::can_access_agent_slug( $agent_slug ) ) {
+			return array(
+				'success' => false,
+				'message' => 'Corpus not found.',
+			);
+		}
+
+		$corpus = Intelligence_Corpus_Config::get( $slug, $agent_slug );
 
 		if ( null === $corpus ) {
 			return array(

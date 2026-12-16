@@ -301,6 +301,136 @@ class WikiVisibilityTest extends WP_UnitTestCase {
 		self::assertSame( array( 'wiki_tag' => array( get_term_by( 'slug', 'news', 'wiki_tag' )->term_id ) ), $terms, 'legacy post_tag input resolves to wiki_tag' );
 	}
 
+	public function test_private_visibility_restricts_wiki_attachments_comments_and_authors(): void {
+		$this->register_with_visibility( 'private' );
+		$author_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		wp_update_post(
+			array(
+				'ID'          => $this->post_id,
+				'post_author' => $author_id,
+			)
+		);
+		$attachment_id = self::factory()->attachment->create(
+			array(
+				'post_parent'    => $this->post_id,
+				'post_title'     => 'Vision scan',
+				'post_mime_type' => 'image/jpeg',
+				'post_excerpt'   => 'Vision scan caption',
+			)
+		);
+		$comment_id    = self::factory()->comment->create(
+			array(
+				'comment_post_ID'  => $this->post_id,
+				'comment_approved' => '1',
+				'comment_content'  => 'Vision comment',
+			)
+		);
+		Intelligence_Wiki_Private_Access::reset_cache();
+
+		foreach ( array( 0, self::factory()->user->create( array( 'role' => 'subscriber' ) ) ) as $user_id ) {
+			wp_set_current_user( $user_id );
+			$role = $user_id ? 'subscriber' : 'anonymous';
+
+			self::assertFalse( current_user_can( 'read_post', $this->post_id ), "{$role}: read_post follows the wiki read policy" );
+			self::assertFalse( current_user_can( 'read_post', $attachment_id ), "{$role}: attachment read follows its wiki page" );
+
+			$media = $this->rest_get( '/wp/v2/media?parent=' . $this->post_id );
+			self::assertSame( array(), $media->get_data(), "{$role}: media list omits the attachment" );
+			self::assertNotContains( $attachment_id, wp_list_pluck( (array) $this->rest_get( '/wp/v2/media' )->get_data(), 'id' ) );
+			self::assertSame( 404, $this->rest_get( '/wp/v2/media/' . $attachment_id )->get_status(), "{$role}: single media read is refused" );
+			self::assertFalse( is_post_embeddable( $attachment_id ), "{$role}: attachment is not oEmbed-able" );
+			self::assertFalse( get_oembed_response_data( $attachment_id, 600 ) );
+			self::assertStringNotContainsString( 'platform-vision', get_attachment_link( $attachment_id ) );
+
+			$attachments = new WP_Query(
+				array(
+					'post_type'   => 'attachment',
+					'post_status' => 'inherit',
+				)
+			);
+			self::assertNotContains( $attachment_id, wp_list_pluck( $attachments->posts, 'ID' ), "{$role}: attachment queries omit the attachment" );
+
+			self::assertNotContains( $comment_id, wp_list_pluck( (array) $this->rest_get( '/wp/v2/comments' )->get_data(), 'id' ), "{$role}: comment list omits the comment" );
+			self::assertSame( 404, $this->rest_get( '/wp/v2/comments/' . $comment_id )->get_status(), "{$role}: single comment read is refused" );
+			self::assertNotContains( (string) $comment_id, wp_list_pluck( get_comments( array( 'status' => 'approve' ) ), 'comment_ID' ), "{$role}: comment queries omit the comment" );
+
+			$this->go_to( home_url( '/?feed=comments-rss2' ) );
+			self::assertNotContains( (string) $comment_id, wp_list_pluck( (array) $GLOBALS['wp_query']->comments, 'comment_ID' ), "{$role}: comment feed omits the comment" );
+
+			self::assertNotContains( $author_id, wp_list_pluck( (array) $this->rest_get( '/wp/v2/users' )->get_data(), 'id' ), "{$role}: wiki-only authors are not listed" );
+			self::assertSame( '0', (string) count_user_posts( $author_id, 'wiki', true ), "{$role}: wiki posts are not counted" );
+		}
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => self::TEAM_ROLE ) ) );
+		self::assertTrue( current_user_can( 'read_post', $attachment_id ), 'team member reads the attachment' );
+		self::assertSame( 200, $this->rest_get( '/wp/v2/media/' . $attachment_id )->get_status() );
+		self::assertSame( 200, $this->rest_get( '/wp/v2/comments/' . $comment_id )->get_status() );
+		self::assertContains( $comment_id, wp_list_pluck( (array) $this->rest_get( '/wp/v2/comments' )->get_data(), 'id' ) );
+		self::assertSame( '1', (string) count_user_posts( $author_id, 'wiki', true ) );
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		self::assertContains( $attachment_id, wp_list_pluck( (array) $this->rest_get( '/wp/v2/media?parent=' . $this->post_id )->get_data(), 'id' ), 'administrators keep the media library' );
+		self::assertContains( $author_id, wp_list_pluck( (array) $this->rest_get( '/wp/v2/users?has_published_posts=wiki' )->get_data(), 'id' ) );
+	}
+
+	public function test_public_visibility_hides_unreadable_wiki_ancestors_from_readable_children(): void {
+		$this->register_with_visibility( 'public' );
+		Intelligence_Wiki_Provenance::upsert_source(
+			$this->post_id,
+			array(
+				'provider'          => 'slack',
+				'source_id'         => 'group-a:thread-1',
+				'title'             => 'Thread',
+				'source_visibility' => 'source-restricted',
+			)
+		);
+		$child_id      = self::factory()->post->create(
+			array(
+				'post_type'    => 'wiki',
+				'post_status'  => 'publish',
+				'post_title'   => 'Overview',
+				'post_name'    => 'overview',
+				'post_parent'  => $this->post_id,
+				'post_content' => 'Readable overview.',
+			)
+		);
+		$attachment_id = self::factory()->attachment->create(
+			array(
+				'post_parent'    => $this->post_id,
+				'post_title'     => 'Vision scan',
+				'post_mime_type' => 'image/jpeg',
+			)
+		);
+		Intelligence_Wiki_Private_Access::reset_cache();
+		wp_set_current_user( 0 );
+
+		self::assertStringNotContainsString( 'platform-vision', get_permalink( $child_id ), 'child permalink omits the unreadable ancestor' );
+		self::assertSame( $child_id, url_to_postid( get_permalink( $child_id ) ), 'child permalink still resolves' );
+
+		$request = new WP_REST_Request( 'GET', '/wp/v2/wiki/' . $child_id );
+		$request->set_param( '_fields', 'id,parent,link' );
+		$child = rest_do_request( $request )->get_data();
+		self::assertSame( 0, $child['parent'], 'REST parent hides the unreadable ancestor' );
+		self::assertStringNotContainsString( 'platform-vision', $child['link'] );
+
+		self::assertSame( array(), $this->rest_get( '/wp/v2/wiki?parent=' . $this->post_id )->get_data(), 'parent arg ignores unreadable IDs' );
+		self::assertSame( array(), $this->rest_get( '/wp/v2/wiki?parent=' . ( $this->post_id + 100000 ) )->get_data() );
+		self::assertSame( array(), $this->rest_get( '/wp/v2/media?parent=' . $this->post_id )->get_data(), 'attachments of the unreadable ancestor are omitted' );
+		self::assertSame( 404, $this->rest_get( '/wp/v2/media/' . $attachment_id )->get_status() );
+
+		$this->go_to( get_permalink( $child_id ) );
+		self::assertSame( $child_id, get_queried_object_id(), 'child stays readable' );
+		self::assertNull( Intelligence_Wiki_Related_Access::hidden_ancestor_redirect_url(), 'query-string form does not redirect' );
+		$this->go_to( home_url( '/wiki/platform-vision/overview/' ) );
+		self::assertSame( get_permalink( $child_id ), Intelligence_Wiki_Related_Access::hidden_ancestor_redirect_url(), 'ancestor path redirects to the query-string form' );
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => self::TEAM_ROLE ) ) );
+		self::assertStringContainsString( 'platform-vision/overview', get_permalink( $child_id ), 'readers of the ancestor keep the hierarchical permalink' );
+		$request = new WP_REST_Request( 'GET', '/wp/v2/wiki/' . $child_id );
+		$request->set_param( '_fields', 'id,parent' );
+		self::assertSame( $this->post_id, rest_do_request( $request )->get_data()['parent'] );
+	}
+
 	private function assert_blocked_front_end(): void {
 		$slug  = get_post_field( 'post_name', $this->post_id );
 		$paths = array(
@@ -334,7 +464,12 @@ class WikiVisibilityTest extends WP_UnitTestCase {
 	}
 
 	private function rest_get( string $route ): WP_REST_Response {
-		$request = new WP_REST_Request( 'GET', $route );
+		$query   = (string) wp_parse_url( $route, PHP_URL_QUERY );
+		$request = new WP_REST_Request( 'GET', (string) wp_parse_url( $route, PHP_URL_PATH ) );
+		if ( '' !== $query ) {
+			parse_str( $query, $params );
+			$request->set_query_params( $params );
+		}
 		// Skip rendered content so the test does not depend on built core assets.
 		$request->set_param( '_fields', 'id' );
 		return rest_do_request( $request );
