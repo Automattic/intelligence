@@ -201,13 +201,17 @@ namespace {
 	$assert( array( 'x', 'x', 'x', 'x', 'x' ) === $contents, 'no internal-host item was hydrated', $contents );
 	$assert( array() === $GLOBALS['intel_hydration_pre_read'], 'no internal-host URL reached a read resolver', $GLOBALS['intel_hydration_pre_read'] );
 
-	echo "\n[3] Remote provider URL still hydrates\n";
+	echo "\n[3] Remote provider URL on an allowlisted host still hydrates\n";
 	$GLOBALS['intel_hydration_pre_read'] = array();
 	$result                              = $hydrate->invoke(
 		$handler,
 		array( 'items' => array( $item( 'https://docs.example.com/page' ) ) ),
 		'search',
-		new \DataMachine\Core\ExecutionContext()
+		new \DataMachine\Core\ExecutionContext(),
+		'',
+		'docs-server',
+		'docs',
+		array( 'hydration_hosts' => array( 'docs.example.com' ) )
 	);
 	$assert( str_starts_with( (string) ( $result['items'][0]['content'] ?? '' ), 'Full remote document body' ), 'remote body replaces snippet', $result );
 	$assert( 'docs' === ( $result['items'][0]['metadata']['mcp_hydrated_source']['source'] ?? null ), 'hydrated source is the remote provider', $result );

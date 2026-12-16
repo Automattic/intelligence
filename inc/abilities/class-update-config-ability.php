@@ -189,7 +189,7 @@ class Intelligence_UpdateConfigAbility {
 							),
 							'context_servers' => array(
 								'type'        => 'object',
-								'description' => 'Named context servers map. Keys are server names (e.g., "example", "wporg"), values are server config objects (command, args, proxy, tool names, etc.).',
+								'description' => 'Named context servers map. Keys are server names (e.g., "example", "wporg"), values are server config objects (command, args, proxy, tool names, hydration_hosts, etc.).',
 							),
 							'subscriptions'   => array(
 								'type'        => 'array',
@@ -267,7 +267,10 @@ class Intelligence_UpdateConfigAbility {
 		foreach ( self::allowed_object_keys() as $key ) {
 			if ( array_key_exists( $key, $input ) && is_array( $input[ $key ] ) ) {
 				$config[ $key ] = self::sanitize_object_recursive( $input[ $key ] );
-				$updated        = true;
+				if ( 'context_servers' === $key ) {
+					$config[ $key ] = Intelligence_Config_Values::context_servers( $config[ $key ] );
+				}
+				$updated = true;
 			}
 		}
 
