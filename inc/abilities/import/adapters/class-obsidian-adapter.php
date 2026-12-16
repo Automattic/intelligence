@@ -24,6 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-import-path-guard.php';
 require_once __DIR__ . '/class-markdown-folder-adapter.php';
 
 class Intelligence_Obsidian_Adapter extends Intelligence_Markdown_Folder_Adapter {
@@ -36,28 +37,13 @@ class Intelligence_Obsidian_Adapter extends Intelligence_Markdown_Folder_Adapter
 	private const OBSIDIAN_SKIP_DIRS = array( '.obsidian', '.trash' );
 
 	/**
-	 * Attachment extensions Obsidian recognizes for media embeds.
+	 * Attachment extensions the importer collects from media embeds.
+	 *
+	 * Mirrors the shared media allowlist (images, audio, video, PDF).
 	 *
 	 * @var array<int, string>
 	 */
-	private const ATTACHMENT_EXTS = array(
-		'png',
-		'jpg',
-		'jpeg',
-		'gif',
-		'webp',
-		'svg',
-		'bmp',
-		'mp3',
-		'wav',
-		'ogg',
-		'm4a',
-		'flac',
-		'mp4',
-		'webm',
-		'mov',
-		'pdf',
-	);
+	private const ATTACHMENT_EXTS = Intelligence_Import_Path_Guard::ATTACHMENT_EXTS;
 
 	// ==================================================================
 	// Interface overrides
@@ -155,11 +141,7 @@ class Intelligence_Obsidian_Adapter extends Intelligence_Markdown_Folder_Adapter
 				: ( '' === $relative_dir ? $default_parent_path : "{$default_parent_path}/{$relative_dir}" );
 
 			// Parse frontmatter + body so we can use frontmatter title/aliases.
-			if ( is_readable( $file ) ) {
-				$raw = file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local import source file.
-			} else {
-				$raw = false;
-			}
+			$raw = Intelligence_Import_Path_Guard::read_file( $file, $vault_root );
 			if ( false === $raw ) {
 				$warnings[] = "Could not read file: {$file}";
 				continue;
@@ -329,11 +311,7 @@ class Intelligence_Obsidian_Adapter extends Intelligence_Markdown_Folder_Adapter
 		string $default_status,
 		string $default_parent_path
 	): ?array {
-		if ( is_readable( $file ) ) {
-			$raw = file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local import source file.
-		} else {
-			$raw = false;
-		}
+		$raw = Intelligence_Import_Path_Guard::read_file( $file, $vault_root );
 		if ( false === $raw ) {
 			return null;
 		}
@@ -564,7 +542,8 @@ class Intelligence_Obsidian_Adapter extends Intelligence_Markdown_Folder_Adapter
 	 *   2. Absolute-in-vault (`foo.png` looked up by basename anywhere
 	 *      under the vault — Obsidian allows bare filenames).
 	 *
-	 * Returns null when the file can't be found.
+	 * Returns null when the file can't be found, resolves outside the vault
+	 * root, or is not an allowed media type.
 	 */
 	private static function resolve_attachment_path( string $ref, string $note_file, string $vault_root ): ?string {
 		// Strip any URL fragment / query — Obsidian doesn't produce these,
@@ -572,30 +551,42 @@ class Intelligence_Obsidian_Adapter extends Intelligence_Markdown_Folder_Adapter
 		$ref = explode( '#', $ref, 2 )[0];
 		$ref = explode( '?', $ref, 2 )[0];
 		$ref = trim( $ref );
-		if ( '' === $ref ) {
+		if ( '' === $ref || ! Intelligence_Import_Path_Guard::is_allowed_attachment( $ref ) ) {
+			return null;
+		}
+
+		$real_vault_root = Intelligence_Import_Path_Guard::real_root( $vault_root );
+		if ( null === $real_vault_root ) {
 			return null;
 		}
 
 		// 1. Relative to note directory.
-		$candidate       = dirname( $note_file ) . '/' . $ref;
-		$real            = realpath( $candidate );
-		$real_vault_root = realpath( $vault_root );
-		if ( false !== $real && is_file( $real ) && str_starts_with( $real, false !== $real_vault_root ? $real_vault_root : $vault_root ) ) {
+		$real = Intelligence_Import_Path_Guard::confine_file( dirname( $note_file ) . '/' . $ref, $real_vault_root );
+		if ( null !== $real && Intelligence_Import_Path_Guard::is_allowed_attachment( $real ) ) {
 			return $real;
 		}
 
 		// 2. Bare filename — walk the vault looking for a match. Cached
-		// per-request via a static so a 5000-note vault doesn't re-walk
+		// per vault root via a static so a 5000-note vault doesn't re-walk
 		// for every `![[foo.png]]`.
-		static $index = null;
-		if ( null === $index ) {
+		static $indexes = array();
+		if ( ! isset( $indexes[ $real_vault_root ] ) ) {
 			$index = array();
 			foreach ( self::walk_all_files( $vault_root ) as $file ) {
 				$index[ strtolower( basename( $file ) ) ] = $file;
 			}
+			$indexes[ $real_vault_root ] = $index;
 		}
-		$key = strtolower( basename( $ref ) );
-		return $index[ $key ] ?? null;
+		$key   = strtolower( basename( $ref ) );
+		$match = $indexes[ $real_vault_root ][ $key ] ?? null;
+		if ( null === $match ) {
+			return null;
+		}
+		$real = Intelligence_Import_Path_Guard::confine_file( $match, $real_vault_root );
+		if ( null === $real || ! Intelligence_Import_Path_Guard::is_allowed_attachment( $real ) ) {
+			return null;
+		}
+		return $real;
 	}
 
 	/**
@@ -620,7 +611,7 @@ class Intelligence_Obsidian_Adapter extends Intelligence_Markdown_Folder_Adapter
 		$file_real  = realpath( $abs_path );
 		$relative   = '';
 
-		if ( false !== $vault_real && false !== $file_real && str_starts_with( $file_real, $vault_real ) ) {
+		if ( false !== $vault_real && false !== $file_real && Intelligence_Import_Path_Guard::is_within( $file_real, $vault_real ) ) {
 			$relative = ltrim( substr( $file_real, strlen( $vault_real ) ), '/\\' );
 		}
 
@@ -881,10 +872,16 @@ class Intelligence_Obsidian_Adapter extends Intelligence_Markdown_Folder_Adapter
 		if ( ! is_dir( $root ) ) {
 			return;
 		}
+		$real_root = Intelligence_Import_Path_Guard::real_root( $root );
+		if ( null === $real_root ) {
+			return;
+		}
 
+		// Symlinked directories are not descended into; file entries are
+		// yielded only when their resolved target stays inside the root.
 		$iter   = new \RecursiveDirectoryIterator(
 			$root,
-			\FilesystemIterator::SKIP_DOTS | \FilesystemIterator::FOLLOW_SYMLINKS
+			\FilesystemIterator::SKIP_DOTS
 		);
 		$filter = new \RecursiveCallbackFilterIterator(
 			$iter,
@@ -898,9 +895,14 @@ class Intelligence_Obsidian_Adapter extends Intelligence_Markdown_Folder_Adapter
 		$walker = new \RecursiveIteratorIterator( $filter, \RecursiveIteratorIterator::LEAVES_ONLY );
 
 		foreach ( $walker as $file ) {
-			if ( $file->isFile() ) {
-				yield $file->getPathname();
+			if ( ! $file->isFile() ) {
+				continue;
 			}
+			$real = realpath( $file->getPathname() );
+			if ( false === $real || ! Intelligence_Import_Path_Guard::is_within( $real, $real_root ) ) {
+				continue;
+			}
+			yield $file->getPathname();
 		}
 	}
 

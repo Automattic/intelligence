@@ -73,7 +73,10 @@ class Intelligence_Pending_Wiki_Import_Handler {
 	 */
 	public static function apply( array $apply_input ): array {
 		$apply_input['preview'] = false;
-		$env                    = Intelligence_Ability_Invoker::invoke( 'intelligence/wiki-import', $apply_input );
+		// The staged path was validated when the preview was created.
+		$env = Intelligence_Wiki_Import_Ability::with_trusted_source(
+			static fn(): array => Intelligence_Ability_Invoker::invoke( 'intelligence/wiki-import', $apply_input )
+		);
 		if ( ! $env['ok'] ) {
 			return array(
 				'success' => false,

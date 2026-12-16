@@ -41,6 +41,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once dirname( __DIR__, 2 ) . '/class-intelligence-flags.php';
+require_once __DIR__ . '/adapters/class-import-path-guard.php';
 
 class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 
@@ -57,9 +58,24 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 	public const META_SOURCE_ID = '_intelligence_import_source_id';
 	public const META_HASH      = '_intelligence_import_source_hash';
 
+	/**
+	 * Optional constant naming the import directory (string or list of strings).
+	 */
+	public const IMPORT_DIR_CONSTANT = 'INTELLIGENCE_WIKI_IMPORT_DIR';
+
+	/**
+	 * Whether the current call comes from a trusted server-side entry point
+	 * (WP-CLI, bundle install, approved pending action) that may import from
+	 * any readable directory.
+	 *
+	 * @var bool
+	 */
+	private static bool $trusted_source = false;
+
 	protected static function config(): array {
 		return array(
 			'label'         => __( 'Import Wiki Vault', 'intelligence' ),
+			'capability'    => 'manage_options',
 			'description'   => __( 'Import a vault from a registered source adapter (Obsidian, markdown folder, or third-party) into the wiki CPT. Stages as a pending action by default for preview/approve.', 'intelligence' ),
 			'category'      => 'intelligence-wiki',
 			'input_schema'  => array(
@@ -133,6 +149,98 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 		return is_array( $adapters ) ? $adapters : array();
 	}
 
+	/**
+	 * Run a callback with the import-directory restriction lifted.
+	 *
+	 * Reserved for server-side entry points whose source path is not
+	 * caller-supplied over the network: WP-CLI (`--from`), bundle installs
+	 * staging into a plugin-owned temp dir, and applying a pending action
+	 * whose path was validated when it was staged.
+	 *
+	 * @param callable $callback Callback to run.
+	 * @return mixed Callback return value.
+	 */
+	public static function with_trusted_source( callable $callback ) {
+		$previous             = self::$trusted_source;
+		self::$trusted_source = true;
+		try {
+			return $callback();
+		} finally {
+			self::$trusted_source = $previous;
+		}
+	}
+
+	/**
+	 * Execute an import from a trusted server-side entry point.
+	 *
+	 * @param array $input Ability input.
+	 * @return array
+	 */
+	public static function execute_trusted( array $input ): array {
+		return self::with_trusted_source( static fn(): array => self::execute( $input ) );
+	}
+
+	/**
+	 * Canonical directories that network-facing callers (REST, Abilities API,
+	 * MCP) may import from.
+	 *
+	 * Defaults to `wp-content/intelligence-imports` plus the optional
+	 * `INTELLIGENCE_WIKI_IMPORT_DIR` constant. Filterable via
+	 * `intelligence_wiki_import_allowed_roots`. Directories that do not exist
+	 * are dropped.
+	 *
+	 * @return array<int, string>
+	 */
+	public static function allowed_import_roots(): array {
+		$roots = array();
+		if ( defined( self::IMPORT_DIR_CONSTANT ) ) {
+			$configured = constant( self::IMPORT_DIR_CONSTANT );
+			foreach ( (array) $configured as $dir ) {
+				if ( is_string( $dir ) && '' !== $dir ) {
+					$roots[] = $dir;
+				}
+			}
+		}
+		if ( defined( 'WP_CONTENT_DIR' ) ) {
+			$roots[] = rtrim( (string) WP_CONTENT_DIR, '/\\' ) . '/intelligence-imports';
+		}
+
+		/**
+		 * Filters the directories wiki imports may read from when the import
+		 * is requested through REST, the Abilities API, or MCP.
+		 *
+		 * @param string[] $roots Absolute directory paths.
+		 */
+		/** @var mixed $filtered */
+		$filtered = apply_filters( 'intelligence_wiki_import_allowed_roots', $roots );
+
+		$canonical = array();
+		foreach ( is_array( $filtered ) ? $filtered : array() as $root ) {
+			if ( ! is_string( $root ) ) {
+				continue;
+			}
+			$real = Intelligence_Import_Path_Guard::real_root( $root );
+			if ( null !== $real ) {
+				$canonical[] = $real;
+			}
+		}
+		return array_values( array_unique( $canonical ) );
+	}
+
+	/**
+	 * Whether a canonical import path sits inside an allowed import root.
+	 *
+	 * @param string $real_path Canonical import path.
+	 */
+	public static function is_allowed_import_path( string $real_path ): bool {
+		foreach ( self::allowed_import_roots() as $root ) {
+			if ( Intelligence_Import_Path_Guard::is_within( $real_path, $root ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	public static function execute( array $input ): array {
 		$source = trim( (string) ( $input['source'] ?? '' ) );
 		$path   = trim( (string) ( $input['path'] ?? '' ) );
@@ -167,6 +275,13 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 			return array(
 				'success' => false,
 				'message' => "Import path is not a readable directory: {$path}",
+			);
+		}
+
+		if ( ! self::$trusted_source && ! self::is_allowed_import_path( $real_path ) ) {
+			return array(
+				'success' => false,
+				'message' => "Import path is outside the allowed import directories: {$path}. Place the vault under wp-content/intelligence-imports, or configure the " . self::IMPORT_DIR_CONSTANT . ' constant or the intelligence_wiki_import_allowed_roots filter.',
 			);
 		}
 
@@ -212,7 +327,7 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 
 		$preview = ! array_key_exists( 'preview', $input ) || Intelligence_Flags::truthy( $input['preview'] );
 		if ( ! $preview ) {
-			return self::apply_plan( $source, $plan, $warnings );
+			return self::apply_plan( $source, $plan, $warnings, $real_path );
 		}
 
 		$apply_input = array(
@@ -240,7 +355,7 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 			// stage_preview returns a structured error when DM isn't
 			// loaded — fall through to direct apply so the importer
 			// stays usable without DM.
-			return self::apply_plan( $source, $plan, $warnings );
+			return self::apply_plan( $source, $plan, $warnings, $real_path );
 		}
 
 		return array_merge(
@@ -338,9 +453,10 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 	 * @param string $source   Adapter key — stored as provenance.
 	 * @param array  $plan     Output of plan_entities().
 	 * @param array  $warnings Non-fatal warnings from extract().
+	 * @param string $root     Vault root; when set, attachments must resolve inside it.
 	 * @return array
 	 */
-	public static function apply_plan( string $source, array $plan, array $warnings = array() ): array {
+	public static function apply_plan( string $source, array $plan, array $warnings = array(), string $root = '' ): array {
 		$results = array(
 			'created'     => 0,
 			'updated'     => 0,
@@ -362,7 +478,7 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 
 			// Upload attachments first — the upsert body may reference
 			// their final URLs.
-			$attachment_map          = self::upload_attachments( $entity['attachments'] ?? array() );
+			$attachment_map          = self::upload_attachments( $entity['attachments'] ?? array(), $root );
 			$results['attachments'] += count( $attachment_map );
 
 			$content = self::rewrite_attachment_urls( (string) $entity['content'], $attachment_map );
@@ -550,8 +666,14 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 	 * Upload (or dedup) attachments into the media library. Returns
 	 * `target_filename => final_url` so the markdown body's
 	 * `attachments/foo.png` tokens can be rewritten.
+	 *
+	 * Only allowlisted media types (images, audio, video, PDF) whose real
+	 * type is confirmed by `wp_check_filetype_and_ext()` are sideloaded.
+	 *
+	 * @param array  $attachments Attachment descriptors from the adapter.
+	 * @param string $root        Vault root; when set, sources must resolve inside it.
 	 */
-	private static function upload_attachments( array $attachments ): array {
+	private static function upload_attachments( array $attachments, string $root = '' ): array {
 		if ( empty( $attachments ) ) {
 			return array();
 		}
@@ -572,6 +694,12 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 			$filename = (string) ( $attachment['target_filename'] ?? '' );
 			if ( '' === $local || '' === $filename || ! is_file( $local ) ) {
 				continue;
+			}
+			if ( ! self::is_allowed_attachment_file( $local, $filename, $root ) ) {
+				continue;
+			}
+			if ( '' !== $root ) {
+				$local = (string) Intelligence_Import_Path_Guard::confine_file( $local, $root );
 			}
 
 			// Hash-based dedup. Key the existing attachment search on
@@ -632,6 +760,36 @@ class Intelligence_Wiki_Import_Ability extends Intelligence_Wiki_Ability_Base {
 		}
 
 		return $map;
+	}
+
+	/**
+	 * Whether an attachment may be sideloaded into the media library.
+	 *
+	 * Requires an allowlisted extension on both the source and target names,
+	 * confinement to the vault root when one is known, and a matching real
+	 * file type from `wp_check_filetype_and_ext()`.
+	 *
+	 * @param string $local    Source file path.
+	 * @param string $filename Target media library filename.
+	 * @param string $root     Vault root, or '' when unknown.
+	 */
+	public static function is_allowed_attachment_file( string $local, string $filename, string $root = '' ): bool {
+		if ( ! Intelligence_Import_Path_Guard::is_allowed_attachment( $filename ) || ! Intelligence_Import_Path_Guard::is_allowed_attachment( $local ) ) {
+			return false;
+		}
+		if ( '' !== $root ) {
+			$local = Intelligence_Import_Path_Guard::confine_file( $local, $root );
+			if ( null === $local ) {
+				return false;
+			}
+		}
+		if ( ! function_exists( 'wp_check_filetype_and_ext' ) ) {
+			return false;
+		}
+		$check = wp_check_filetype_and_ext( $local, $filename );
+		$ext   = strtolower( (string) $check['ext'] );
+		$type  = (string) $check['type'];
+		return '' !== $ext && '' !== $type && in_array( $ext, Intelligence_Import_Path_Guard::ATTACHMENT_EXTS, true );
 	}
 
 	/**

@@ -570,7 +570,9 @@ function intelligence_run_bundle_wiki_import( string $tempdir, string $brain_roo
 		);
 	}
 
-	return Intelligence_Wiki_Import_Ability::execute(
+	// The staged tempdir is plugin-owned, so it bypasses the import-directory
+	// restriction that applies to network-facing callers.
+	return Intelligence_Wiki_Import_Ability::execute_trusted(
 		array(
 			'source'  => 'markdown-folder',
 			'path'    => $tempdir,

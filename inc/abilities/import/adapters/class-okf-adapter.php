@@ -15,6 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-import-adapter-interface.php';
+require_once __DIR__ . '/class-import-path-guard.php';
 
 class Intelligence_OKF_Adapter implements Intelligence_Import_Adapter_Interface {
 
@@ -27,7 +28,7 @@ class Intelligence_OKF_Adapter implements Intelligence_Import_Adapter_Interface 
 		}
 
 		foreach ( self::walk_okf_files( $path ) as $file ) {
-			$doc = self::read_json_file( $file );
+			$doc = self::read_json_file( $file, $path );
 			if ( self::is_okf_document( $doc ) ) {
 				return true;
 			}
@@ -50,7 +51,7 @@ class Intelligence_OKF_Adapter implements Intelligence_Import_Adapter_Interface 
 					$bytes += (int) $size;
 				}
 
-				$doc = self::read_json_file( $file );
+				$doc = self::read_json_file( $file, $path );
 				if ( self::is_okf_document( $doc ) ) {
 					++$count;
 				} else {
@@ -91,7 +92,7 @@ class Intelligence_OKF_Adapter implements Intelligence_Import_Adapter_Interface 
 		$root                = rtrim( $path, '/' );
 
 		foreach ( self::walk_okf_files( $root ) as $file ) {
-			$doc = self::read_json_file( $file );
+			$doc = self::read_json_file( $file, $root );
 			if ( ! self::is_okf_document( $doc ) ) {
 				$warnings[] = 'Skipping non-OKF JSON file: ' . self::relative_path( $file, $root );
 				continue;
@@ -134,7 +135,7 @@ class Intelligence_OKF_Adapter implements Intelligence_Import_Adapter_Interface 
 			return 'Skipping OKF document without a title: ' . self::relative_path( $file, $root );
 		}
 
-		$content = self::resource_content( $doc['resource'], dirname( $file ) );
+		$content = self::resource_content( $doc['resource'], dirname( $file ), $root );
 		if ( '' === trim( $content ) ) {
 			$content = trim( (string) ( $doc['description'] ?? '' ) );
 		}
@@ -200,10 +201,16 @@ class Intelligence_OKF_Adapter implements Intelligence_Import_Adapter_Interface 
 		if ( ! is_dir( $root ) || ! is_readable( $root ) ) {
 			return;
 		}
+		$real_root = Intelligence_Import_Path_Guard::real_root( $root );
+		if ( null === $real_root ) {
+			return;
+		}
 
+		// Symlinked directories are not descended into; file entries are
+		// yielded only when their resolved target stays inside the root.
 		$iterator = new \RecursiveIteratorIterator(
 			new \RecursiveCallbackFilterIterator(
-				new \RecursiveDirectoryIterator( $root, \FilesystemIterator::SKIP_DOTS | \FilesystemIterator::FOLLOW_SYMLINKS ),
+				new \RecursiveDirectoryIterator( $root, \FilesystemIterator::SKIP_DOTS ),
 				static function ( \SplFileInfo $current ): bool {
 					if ( $current->isDir() ) {
 						return ! in_array( $current->getBasename(), array( '.git', '.svn', '.hg', 'node_modules', '__MACOSX' ), true );
@@ -216,17 +223,22 @@ class Intelligence_OKF_Adapter implements Intelligence_Import_Adapter_Interface 
 		);
 
 		foreach ( $iterator as $file ) {
-			if ( $file->isFile() ) {
-				yield $file->getPathname();
+			if ( ! $file->isFile() ) {
+				continue;
 			}
+			$real = realpath( $file->getPathname() );
+			if ( false === $real || ! Intelligence_Import_Path_Guard::is_within( $real, $real_root ) ) {
+				continue;
+			}
+			yield $file->getPathname();
 		}
 	}
 
 	/**
 	 * @return array<string,mixed>
 	 */
-	private static function read_json_file( string $file ): array {
-		$raw = is_readable( $file ) ? file_get_contents( $file ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local import source file.
+	private static function read_json_file( string $file, string $root ): array {
+		$raw = Intelligence_Import_Path_Guard::read_file( $file, $root );
 		if ( false === $raw ) {
 			return array();
 		}
@@ -247,7 +259,7 @@ class Intelligence_OKF_Adapter implements Intelligence_Import_Adapter_Interface 
 	/**
 	 * @param mixed $okf_resource OKF resource value.
 	 */
-	private static function resource_content( $okf_resource, string $base_dir ): string {
+	private static function resource_content( $okf_resource, string $base_dir, string $root ): string {
 		if ( is_string( $okf_resource ) ) {
 			return $okf_resource;
 		}
@@ -272,11 +284,7 @@ class Intelligence_OKF_Adapter implements Intelligence_Import_Adapter_Interface 
 			return '';
 		}
 
-		$path = $base_dir . '/' . $relative_file;
-		if ( ! is_readable( $path ) ) {
-			return '';
-		}
-		$raw = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local import source file.
+		$raw = Intelligence_Import_Path_Guard::read_file( $base_dir . '/' . $relative_file, $root );
 		return false === $raw ? '' : $raw;
 	}
 
