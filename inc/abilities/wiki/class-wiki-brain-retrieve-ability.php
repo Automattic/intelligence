@@ -183,6 +183,8 @@ class Intelligence_Wiki_Brain_Retrieve_Ability extends Intelligence_Wiki_Ability
 				'entity'    => $readable_entity,
 				'relations' => $relations['items'],
 			);
+
+			$omitted = Intelligence_Wiki_Public_Read_Policy::reportable_omitted( $omitted );
 			if ( $omitted > 0 ) {
 				$diagnostics['restricted_omitted'] = (int) ( $diagnostics['restricted_omitted'] ?? 0 ) + $omitted;
 			}
@@ -197,7 +199,7 @@ class Intelligence_Wiki_Brain_Retrieve_Ability extends Intelligence_Wiki_Ability
 		return array(
 			'success'     => true,
 			'root'        => $root,
-			'brain'       => class_exists( 'Intelligence_Wiki_Brains' ) ? Intelligence_Wiki_Brains::get( $root ) : null,
+			'brain'       => class_exists( 'Intelligence_Wiki_Brains' ) ? Intelligence_Wiki_Brains::for_response( $root ) : null,
 			'query'       => $query,
 			'articles'    => $articles,
 			'graph'       => $graph,
@@ -223,6 +225,7 @@ class Intelligence_Wiki_Brain_Retrieve_Ability extends Intelligence_Wiki_Ability
 		$seen           = array();
 		$fallback_count = 0;
 		$attempted      = 0;
+		$unreadable     = array();
 
 		foreach ( $queries as $index => $search_query ) {
 			$is_fallback = $index > 0;
@@ -243,7 +246,14 @@ class Intelligence_Wiki_Brain_Retrieve_Ability extends Intelligence_Wiki_Ability
 					continue;
 				}
 
-				$post_id       = (int) $post->ID;
+				$post_id = (int) $post->ID;
+				// Unreadable pages are dropped before any count or ranking so
+				// diagnostics only reflect pages the principal may read.
+				if ( ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_result( $post_id, (string) $post->post_status, $post ) ) {
+					$unreadable[ $post_id ] = true;
+					continue;
+				}
+
 				$plain         = Intelligence_Wiki_Helpers::to_plain_text( (string) $post->post_content );
 				$article_score = self::score_article_relevance( $article, $plain, $query, (string) ( $input['entity'] ?? '' ), $search_query );
 
@@ -308,8 +318,12 @@ class Intelligence_Wiki_Brain_Retrieve_Ability extends Intelligence_Wiki_Ability
 		$omitted  = 0;
 		$hydrated = self::hydrate_returned_articles( array_slice( $results, 0, $limit ), $omitted );
 		if ( $omitted > 0 ) {
+			$diagnostics['result_quality'] = empty( $hydrated ) ? 'empty' : ( self::has_strong_primary_article_match( $hydrated ) ? 'strong' : 'weak' );
+		}
+
+		$omitted = Intelligence_Wiki_Public_Read_Policy::reportable_omitted( $omitted + count( $unreadable ) );
+		if ( $omitted > 0 ) {
 			$diagnostics['restricted_omitted'] = (int) ( $diagnostics['restricted_omitted'] ?? 0 ) + $omitted;
-			$diagnostics['result_quality']     = empty( $hydrated ) ? 'empty' : ( self::has_strong_primary_article_match( $hydrated ) ? 'strong' : 'weak' );
 		}
 
 		return $hydrated;

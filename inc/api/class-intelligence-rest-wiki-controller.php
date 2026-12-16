@@ -402,7 +402,7 @@ class Intelligence_Rest_Wiki_Controller {
 				array(
 					'methods'             => WP_REST_Server::DELETABLE,
 					'callback'            => array( self::class, 'delete_article' ),
-					'permission_callback' => array( self::class, 'can_edit' ),
+					'permission_callback' => array( self::class, 'can_delete' ),
 				),
 			)
 		);
@@ -578,6 +578,13 @@ class Intelligence_Rest_Wiki_Controller {
 	}
 
 	/**
+	 * Trashing an article matches the wiki-delete ability's `delete_pages` gate.
+	 */
+	public static function can_delete(): bool {
+		return current_user_can( 'delete_pages' );
+	}
+
+	/**
 	 * Permission gate for frontend wiki review queues.
 	 *
 	 * The default uses the WordPress-native `edit_pages` capability so editors
@@ -595,6 +602,44 @@ class Intelligence_Rest_Wiki_Controller {
 	 */
 	public static function can_import(): bool {
 		return current_user_can( 'manage_options' );
+	}
+
+	/**
+	 * Apply an ability's own permission callback before a handler calls its
+	 * `execute()` directly.
+	 *
+	 * Handlers keep calling `execute()` so REST response shapes stay stable,
+	 * but the registered ability's `check_permissions()` still applies, so a
+	 * capability added to an ability is enforced on its REST route too. When
+	 * the ability is not registered, the route's own permission callback is
+	 * the gate.
+	 *
+	 * @param string $ability_name Registered ability name.
+	 * @param array  $input        Input the handler passes to `execute()`.
+	 * @return WP_REST_Response|null 403 response when denied, null when allowed.
+	 */
+	private static function ability_permission_error( string $ability_name, array $input ): ?WP_REST_Response {
+		if ( ! function_exists( 'wp_get_ability' ) ) {
+			return null;
+		}
+		if ( function_exists( 'wp_has_ability' ) && ! wp_has_ability( $ability_name ) ) {
+			return null;
+		}
+
+		$ability = wp_get_ability( $ability_name );
+		if ( null === $ability ) {
+			return null;
+		}
+
+		$allowed = $ability->check_permissions( $input );
+		if ( true === $allowed ) {
+			return null;
+		}
+
+		$message = is_wp_error( $allowed )
+			? $allowed->get_error_message()
+			: sprintf( 'You are not allowed to run %s.', $ability_name );
+		return Intelligence_Rest_Response_Helper::error( $message, 403 );
 	}
 
 	// -- Handlers ------------------------------------------------------------
@@ -675,6 +720,10 @@ class Intelligence_Rest_Wiki_Controller {
 			$input['status'] = (string) $request->get_param( 'status' );
 		}
 
+		$denied = self::ability_permission_error( 'intelligence/wiki-tree', $input );
+		if ( null !== $denied ) {
+			return $denied;
+		}
 		$result = Intelligence_Wiki_Tree_Ability::execute( $input );
 
 		return new WP_REST_Response( array(
@@ -699,7 +748,12 @@ class Intelligence_Rest_Wiki_Controller {
 		}
 
 		$input['terms'] = $request->get_param( 'terms' ) ?? array();
-		$result         = Intelligence_Wiki_Chronology_Ability::execute( $input );
+
+		$denied = self::ability_permission_error( 'intelligence/wiki-chronology', $input );
+		if ( null !== $denied ) {
+			return $denied;
+		}
+		$result = Intelligence_Wiki_Chronology_Ability::execute( $input );
 		if ( empty( $result['success'] ) ) {
 			return Intelligence_Rest_Response_Helper::error( (string) ( $result['message'] ?? 'Chronology request failed.' ), 400 );
 		}
@@ -719,6 +773,10 @@ class Intelligence_Rest_Wiki_Controller {
 			}
 		}
 
+		$denied = self::ability_permission_error( 'intelligence/wiki-timeline', $input );
+		if ( null !== $denied ) {
+			return $denied;
+		}
 		$result = Intelligence_Wiki_Timeline_Ability::execute( $input );
 		if ( empty( $result['success'] ) ) {
 			return Intelligence_Rest_Response_Helper::error( (string) ( $result['message'] ?? 'Timeline request failed.' ), 400 );
@@ -833,7 +891,12 @@ class Intelligence_Rest_Wiki_Controller {
 		}
 
 		$input['terms'] = $request->get_param( 'terms' ) ?? array();
-		$result         = Intelligence_Wiki_Search_Ability::execute( $input );
+
+		$denied = self::ability_permission_error( 'intelligence/wiki-search', $input );
+		if ( null !== $denied ) {
+			return $denied;
+		}
+		$result = Intelligence_Wiki_Search_Ability::execute( $input );
 
 		if ( empty( $result['success'] ) ) {
 			return Intelligence_Rest_Response_Helper::error( (string) $result['message'], 400 );
@@ -865,6 +928,10 @@ class Intelligence_Rest_Wiki_Controller {
 			$input['status'] = (string) $request->get_param( 'status' );
 		}
 
+		$denied = self::ability_permission_error( 'intelligence/wiki-read', $input );
+		if ( null !== $denied ) {
+			return $denied;
+		}
 		$result = Intelligence_Wiki_Read_Ability::execute( $input );
 
 		if ( empty( $result['success'] ) ) {
@@ -897,6 +964,10 @@ class Intelligence_Rest_Wiki_Controller {
 			if ( null !== $request->get_param( $key ) ) {
 				$input[ $key ] = $request->get_param( $key );
 			}
+		}
+		$denied = self::ability_permission_error( 'intelligence/wiki-create', $input );
+		if ( null !== $denied ) {
+			return $denied;
 		}
 		$result = Intelligence_Wiki_Create_Ability::execute( $input );
 
@@ -935,6 +1006,10 @@ class Intelligence_Rest_Wiki_Controller {
 				$input[ $key ] = $request->get_param( $key );
 			}
 		}
+		$denied = self::ability_permission_error( 'intelligence/wiki-update', $input );
+		if ( null !== $denied ) {
+			return $denied;
+		}
 		$result = Intelligence_Wiki_Update_Ability::execute( $input );
 
 		if ( empty( $result['success'] ) ) {
@@ -951,9 +1026,12 @@ class Intelligence_Rest_Wiki_Controller {
 	 */
 	public static function delete_article( WP_REST_Request $request ): WP_REST_Response {
 		$id     = (int) $request->get_param( 'id' );
-		$result = Intelligence_Wiki_Delete_Ability::execute( array(
-			'slug' => (string) $id,
-		) );
+		$input  = array( 'slug' => (string) $id );
+		$denied = self::ability_permission_error( 'intelligence/wiki-delete', $input );
+		if ( null !== $denied ) {
+			return $denied;
+		}
+		$result = Intelligence_Wiki_Delete_Ability::execute( $input );
 
 		if ( empty( $result['success'] ) ) {
 			return Intelligence_Rest_Response_Helper::error( (string) $result['message'], 404 );
@@ -969,10 +1047,15 @@ class Intelligence_Rest_Wiki_Controller {
 	 */
 	public static function move_article( WP_REST_Request $request ): WP_REST_Response {
 		$id     = (int) $request->get_param( 'id' );
-		$result = Intelligence_Wiki_Move_Ability::execute( array(
+		$input  = array(
 			'slug'   => (string) $id,
 			'parent' => $request->get_param( 'parent' ),
-		) );
+		);
+		$denied = self::ability_permission_error( 'intelligence/wiki-move', $input );
+		if ( null !== $denied ) {
+			return $denied;
+		}
+		$result = Intelligence_Wiki_Move_Ability::execute( $input );
 
 		if ( empty( $result['success'] ) ) {
 			return Intelligence_Rest_Response_Helper::error( (string) $result['message'], 400 );
@@ -995,6 +1078,10 @@ class Intelligence_Rest_Wiki_Controller {
 			return Intelligence_Rest_Response_Helper::error( 'moves must be an array.', 400 );
 		}
 
+		$denied = self::ability_permission_error( 'intelligence/wiki-move-batch', array( 'moves' => $moves ) );
+		if ( null !== $denied ) {
+			return $denied;
+		}
 		$result = Intelligence_Wiki_Move_Batch_Ability::execute( array( 'moves' => $moves ) );
 
 		if ( empty( $result['success'] ) ) {
@@ -1019,6 +1106,10 @@ class Intelligence_Rest_Wiki_Controller {
 			$input['separator'] = (string) $request->get_param( 'separator' );
 		}
 
+		$denied = self::ability_permission_error( 'intelligence/wiki-append', $input );
+		if ( null !== $denied ) {
+			return $denied;
+		}
 		$result = Intelligence_Wiki_Append_Ability::execute( $input );
 
 		if ( empty( $result['success'] ) ) {
@@ -1046,6 +1137,10 @@ class Intelligence_Rest_Wiki_Controller {
 			'replace' => (string) $request->get_param( 'replace' ),
 		);
 
+		$denied = self::ability_permission_error( 'intelligence/wiki-patch', $input );
+		if ( null !== $denied ) {
+			return $denied;
+		}
 		$result = Intelligence_Wiki_Patch_Ability::execute( $input );
 
 		if ( empty( $result['success'] ) ) {
@@ -1077,6 +1172,10 @@ class Intelligence_Rest_Wiki_Controller {
 			'content' => (string) $request->get_param( 'content' ),
 		);
 
+		$denied = self::ability_permission_error( 'intelligence/wiki-replace-section', $input );
+		if ( null !== $denied ) {
+			return $denied;
+		}
 		$result = Intelligence_Wiki_Replace_Section_Ability::execute( $input );
 
 		if ( empty( $result['success'] ) ) {
@@ -1114,6 +1213,10 @@ class Intelligence_Rest_Wiki_Controller {
 			$input['parent'] = (string) $request->get_param( 'parent' );
 		}
 
+		$denied = self::ability_permission_error( 'intelligence/wiki-import', $input );
+		if ( null !== $denied ) {
+			return $denied;
+		}
 		$result = Intelligence_Wiki_Import_Ability::execute( $input );
 
 		$status = ! empty( $result['success'] ) ? 200 : 400;

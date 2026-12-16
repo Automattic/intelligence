@@ -1,34 +1,27 @@
 <?php
 /**
- * Smoke tests for the MCP bridge spawn env-prefix builder
- *.
+ * Smoke tests for the MCP bridge spawn env builder.
  *
- * Covers `Intelligence_Context_Client::build_bridge_spawn_env_prefix()`:
+ * Covers `Intelligence_Context_Client::build_bridge_spawn_env()`:
  *
- * 1. Empty env → empty prefix (no leading whitespace, no trailing space).
- * 2. Single JWT token → properly escaped `JWT_TOKEN='...' ` prefix
- *    with a trailing space so callers can concatenate cleanly.
- * 3. Token containing shell-special characters is escaped (single quotes
- *    in the value, backticks, dollars, etc. — escapeshellarg handles all
- *    of these by wrapping in single quotes and escaping embedded ones).
+ * 1. Empty env → empty map.
+ * 2. Single JWT token → `JWT_TOKEN` entry with the raw value.
+ * 3. A token containing shell-special characters reaches a child process
+ *    verbatim through the proc_open environment, never through argv.
  * 4. Filter callback can add additional env vars (e.g. basic-auth
- *    credentials) and they end up in the prefix in stable order.
+ *    credentials).
  * 5. Filter callback can remove env vars by returning an empty array.
  * 6. Malformed env-var names (digits-leading, dashes, empty string,
- *    non-string keys) are silently dropped — they can't be set in a
- *    POSIX shell anyway and the spawn must not be corruptible by a
- *    misbehaving filter.
+ *    non-string keys) are silently dropped — the spawn must not be
+ *    corruptible by a misbehaving filter.
  * 7. The filter receives ($env, $cache_key, $sc) in that order so
  *    callbacks can branch on the server.
  *
- * The full bridge-spawn loop is covered by the bridge JS smoke suite
- * (tests/mcp-bridge/concurrency-smoke.mjs etc.) and by manual live
- * verification on intelligence-jdoe. This file covers only the
- * pure PHP shell-fragment builder.
+ * The full bridge spawn is covered by tests/mcp/bridge-client-auth-smoke.php
+ * and the bridge JS smoke suite (tests/mcp-bridge/*.mjs). This file covers
+ * only the pure PHP env builder.
  *
  *   php tests/mcp/bridge-spawn-env-smoke.php
- *
- * Pure PHP, matches the lightweight style of bridge-startup-tail-smoke.php.
  *
  * @package Intelligence\Tests
  * @since   0.13.1
@@ -84,38 +77,27 @@ if ( ! function_exists( 'apply_filters' ) ) {
 
 class Intelligence_Bridge_Spawn_Env_Test_Shim {
 	/**
-	 * Mirrors `Intelligence_Context_Client::build_bridge_spawn_env_prefix()`.
+	 * Mirrors `Intelligence_Context_Client::build_bridge_spawn_env()`.
 	 * Real method calls `self::resolve_auth_credential()` — here we accept the
 	 * resolved token as a constructor-style param so the test can drive
 	 * "no token present" vs "token present" without a DM auth provider
 	 * stub.
 	 */
-	public static function build_prefix( ?string $resolved_jwt, string $cache_key, array $sc ): string {
+	public static function build_env( ?string $resolved_jwt, string $cache_key, array $sc ): array {
 		$env = array();
 
 		if ( $resolved_jwt ) {
 			$env['JWT_TOKEN'] = $resolved_jwt;
 		}
 
-		$env = (array) apply_filters( 'intelligence_bridge_spawn_env', $env, $cache_key, $sc );
-
-		if ( empty( $env ) ) {
-			return '';
-		}
-
-		$parts = array();
-		foreach ( $env as $key => $value ) {
-			if ( ! is_string( $key ) || ! preg_match( '/^[A-Za-z_][A-Za-z0-9_]*$/', $key ) ) {
-				continue;
+		$out = array();
+		foreach ( (array) apply_filters( 'intelligence_bridge_spawn_env', $env, $cache_key, $sc ) as $key => $value ) {
+			if ( is_string( $key ) && preg_match( '/^[A-Za-z_][A-Za-z0-9_]*$/', $key ) ) {
+				$out[ $key ] = (string) $value;
 			}
-			$parts[] = $key . '=' . escapeshellarg( (string) $value );
 		}
 
-		if ( empty( $parts ) ) {
-			return '';
-		}
-
-		return implode( ' ', $parts ) . ' ';
+		return $out;
 	}
 }
 
@@ -139,72 +121,47 @@ function smoke_assert( $label, $cond, $detail = '' ) {
 	}
 }
 
-// --- Test 1: empty env → empty prefix.
-echo "[1] no token, no filter additions → empty prefix\n";
+// --- Test 1: empty env → empty map.
+echo "[1] no token, no filter additions → empty env\n";
 reset_filter_stubs();
-$prefix = Intelligence_Bridge_Spawn_Env_Test_Shim::build_prefix( null, 'example', array() );
+$env = Intelligence_Bridge_Spawn_Env_Test_Shim::build_env( null, 'example', array() );
 smoke_assert(
-	'empty env returns empty string',
-	'' === $prefix,
-	'got: ' . json_encode( $prefix )
+	'empty env returns empty array',
+	array() === $env,
+	'got: ' . json_encode( $env )
 );
 
-// --- Test 2: JWT_TOKEN gets escaped + trailing space.
-echo "\n[2] single JWT token → escaped prefix with trailing space\n";
+// --- Test 2: JWT_TOKEN is carried raw.
+echo "\n[2] single JWT token → raw env entry\n";
 reset_filter_stubs();
-$prefix = Intelligence_Bridge_Spawn_Env_Test_Shim::build_prefix( 'plain-token-123', 'example', array() );
+$env = Intelligence_Bridge_Spawn_Env_Test_Shim::build_env( 'plain-token-123', 'example', array() );
 smoke_assert(
-	"prefix starts with JWT_TOKEN='",
-	0 === strpos( $prefix, "JWT_TOKEN='" ),
-	'got: ' . json_encode( $prefix )
-);
-smoke_assert(
-	'token bytes are present',
-	false !== strpos( $prefix, 'plain-token-123' ),
-	'got: ' . json_encode( $prefix )
-);
-smoke_assert(
-	'prefix ends with single trailing space',
-	"' " === substr( $prefix, -2 ),
-	'got: ' . json_encode( substr( $prefix, -3 ) )
+	'JWT_TOKEN carries the raw token',
+	array( 'JWT_TOKEN' => 'plain-token-123' ) === $env,
+	'got: ' . json_encode( $env )
 );
 
-// --- Test 3: shell-special characters in the token are escaped.
-echo "\n[3] token with shell-special chars is escaped\n";
+// --- Test 3: shell-special token reaches the child through its env only.
+echo "\n[3] token with shell-special chars reaches the child verbatim via env\n";
 reset_filter_stubs();
-// escapeshellarg wraps in single quotes and escapes embedded singles
-// as '\''. The point of this assertion isn't to lock down the exact
-// escapeshellarg output (that's a PHP contract) — it's to verify that
-// when this prefix is concatenated into a shell command line, the
-// shell can't be confused into running anything unintended.
 $nasty   = "abc'\$(whoami)`echo pwned`";
-$prefix  = Intelligence_Bridge_Spawn_Env_Test_Shim::build_prefix( $nasty, 'example', array() );
-// Run a literal-printing payload through `sh -c`. If escaping leaks,
-// `whoami` or `echo pwned` would execute and contaminate stdout. We
-// also verify the env var actually reaches the child verbatim.
-$payload = "{$prefix}/bin/sh -c 'printf %s \"hello:\$JWT_TOKEN\"'";
-$out     = (string) shell_exec( '/bin/sh -c ' . escapeshellarg( $payload ) . ' 2>&1' );
+$env     = Intelligence_Bridge_Spawn_Env_Test_Shim::build_env( $nasty, 'example', array() );
+$command = array( '/bin/sh', '-c', 'printf %s "hello:$JWT_TOKEN"' );
+$process = proc_open( $command, array( 1 => array( 'pipe', 'w' ) ), $pipes, null, array_merge( getenv(), $env ) );
+$out     = is_resource( $process ) ? (string) stream_get_contents( $pipes[1] ) : '';
+if ( is_resource( $process ) ) {
+	fclose( $pipes[1] );
+	proc_close( $process );
+}
 smoke_assert(
-	'shell-special token does not break out (output starts with "hello:")',
-	0 === strpos( $out, 'hello:' ),
-	'got: ' . json_encode( $out )
-);
-smoke_assert(
-	'token reaches child process verbatim despite escaping',
+	'token reaches child process verbatim',
 	"hello:{$nasty}" === $out,
 	'got: ' . json_encode( $out )
 );
-// If `$(whoami)` or `` `echo pwned` `` had executed, the substitution
-// output would replace the source text. Equality with the original
-// $nasty bytes (above) already proves no substitution ran. This is
-// just an additional check that the resulting command line does NOT
-// contain unescaped command-substitution syntax sitting in shell
-// position — the escaping must have neutralized it.
-$payload_for_inspection = $payload; // contains the prefix verbatim
 smoke_assert(
-	'token bytes appear inside single-quote escaping (substitution disabled)',
-	false !== strpos( $payload_for_inspection, "JWT_TOKEN='abc'\\''" ),
-	'got: ' . json_encode( $payload_for_inspection )
+	'token is not part of the child argv',
+	false === strpos( implode( ' ', $command ), 'abc' ),
+	'got: ' . json_encode( $command )
 );
 
 // --- Test 4: filter callback can add additional env vars.
@@ -214,29 +171,29 @@ add_filter_stub(
 	'intelligence_bridge_spawn_env',
 	function ( $env, $cache_key, $sc ) {
 		$env['CUSTOM_HEADERS'] = 'x-foo: bar';
-		$env['EXTRA_DEBUG']    = '1';
+		$env['EXTRA_DEBUG']    = 1;
 		return $env;
 	}
 );
-$prefix = Intelligence_Bridge_Spawn_Env_Test_Shim::build_prefix( 'tok', 'example', array() );
+$env = Intelligence_Bridge_Spawn_Env_Test_Shim::build_env( 'tok', 'example', array() );
 smoke_assert(
 	'JWT_TOKEN still present',
-	false !== strpos( $prefix, "JWT_TOKEN='tok'" ),
-	'got: ' . json_encode( $prefix )
+	'tok' === ( $env['JWT_TOKEN'] ?? null ),
+	'got: ' . json_encode( $env )
 );
 smoke_assert(
 	'CUSTOM_HEADERS injected by filter',
-	false !== strpos( $prefix, "CUSTOM_HEADERS='x-foo: bar'" ),
-	'got: ' . json_encode( $prefix )
+	'x-foo: bar' === ( $env['CUSTOM_HEADERS'] ?? null ),
+	'got: ' . json_encode( $env )
 );
 smoke_assert(
-	'EXTRA_DEBUG injected by filter',
-	false !== strpos( $prefix, "EXTRA_DEBUG='1'" ),
-	'got: ' . json_encode( $prefix )
+	'EXTRA_DEBUG injected by filter and stringified',
+	'1' === ( $env['EXTRA_DEBUG'] ?? null ),
+	'got: ' . json_encode( $env )
 );
 
 // --- Test 5: filter callback can remove all env vars.
-echo "\n[5] filter callback returning empty array → empty prefix\n";
+echo "\n[5] filter callback returning empty array → empty env\n";
 reset_filter_stubs();
 add_filter_stub(
 	'intelligence_bridge_spawn_env',
@@ -244,11 +201,11 @@ add_filter_stub(
 		return array();
 	}
 );
-$prefix = Intelligence_Bridge_Spawn_Env_Test_Shim::build_prefix( 'tok', 'example', array() );
+$env = Intelligence_Bridge_Spawn_Env_Test_Shim::build_env( 'tok', 'example', array() );
 smoke_assert(
-	'filter wiping env produces empty prefix',
-	'' === $prefix,
-	'got: ' . json_encode( $prefix )
+	'filter wiping env produces empty env',
+	array() === $env,
+	'got: ' . json_encode( $env )
 );
 
 // --- Test 6: malformed env-var names are silently dropped.
@@ -260,26 +217,16 @@ add_filter_stub(
 		$env['VALID_NAME']    = 'kept';
 		$env['1_LEADING_NUM'] = 'dropped'; // POSIX names cannot lead with a digit.
 		$env['HAS-DASH']      = 'dropped'; // POSIX names cannot contain dashes.
-		$env[''] = 'dropped';                // empty name.
-		$env[0]  = 'dropped';                // numeric key (non-string).
+		$env['']              = 'dropped'; // empty name.
+		$env[0]               = 'dropped'; // numeric key (non-string).
 		return $env;
 	}
 );
-$prefix = Intelligence_Bridge_Spawn_Env_Test_Shim::build_prefix( null, 'example', array() );
+$env = Intelligence_Bridge_Spawn_Env_Test_Shim::build_env( null, 'example', array() );
 smoke_assert(
-	'valid name kept',
-	false !== strpos( $prefix, "VALID_NAME='kept'" ),
-	'got: ' . json_encode( $prefix )
-);
-smoke_assert(
-	'leading-digit name dropped',
-	false === strpos( $prefix, '1_LEADING_NUM' ),
-	'got: ' . json_encode( $prefix )
-);
-smoke_assert(
-	'dash-containing name dropped',
-	false === strpos( $prefix, 'HAS-DASH' ),
-	'got: ' . json_encode( $prefix )
+	'only the valid name is kept',
+	array( 'VALID_NAME' => 'kept' ) === $env,
+	'got: ' . json_encode( $env )
 );
 
 // --- Test 7: filter receives (env, cache_key, sc) in correct order.
@@ -297,7 +244,7 @@ add_filter_stub(
 		return $env;
 	}
 );
-Intelligence_Bridge_Spawn_Env_Test_Shim::build_prefix(
+Intelligence_Bridge_Spawn_Env_Test_Shim::build_env(
 	'mytoken',
 	'wporg',
 	array( 'command' => 'node', 'args' => array( 'index.js' ) )
@@ -327,11 +274,11 @@ add_filter_stub(
 		return null; // (array) null === array()
 	}
 );
-$prefix = Intelligence_Bridge_Spawn_Env_Test_Shim::build_prefix( 'tok', 'example', array() );
+$env = Intelligence_Bridge_Spawn_Env_Test_Shim::build_env( 'tok', 'example', array() );
 smoke_assert(
-	'null-returning filter does not crash, prefix becomes empty',
-	'' === $prefix,
-	'got: ' . json_encode( $prefix )
+	'null-returning filter does not crash, env becomes empty',
+	array() === $env,
+	'got: ' . json_encode( $env )
 );
 
 echo "\n{$pass} passed, {$fail} failed\n";

@@ -86,6 +86,52 @@ class Intelligence_Wiki_Brains {
 	}
 
 	/**
+	 * Public navigation fields of one normalized brain definition.
+	 *
+	 * Shared by brain navigation and public retrieval surfaces. Workflow,
+	 * pipeline, agent, graph, and source coverage configuration are left out.
+	 *
+	 * @param array $brain Normalized brain definition.
+	 * @return array{slug:string,root:string,display_title:string,description:string,bundle_version:string,root_meta:array}
+	 */
+	public static function public_fields( array $brain ): array {
+		$root      = sanitize_title( (string) ( $brain['root'] ?? $brain['slug'] ?? '' ) );
+		$root_meta = is_array( $brain['root_meta'] ?? null ) ? $brain['root_meta'] : array();
+
+		$description = trim( (string) ( $brain['description'] ?? '' ) );
+		if ( '' === $description ) {
+			$description = trim( (string) ( $root_meta['description'] ?? '' ) );
+		}
+
+		return array(
+			'slug'           => sanitize_title( (string) ( $brain['slug'] ?? $root ) ),
+			'root'           => $root,
+			'display_title'  => trim( (string) ( $brain['display_title'] ?? ( $root_meta['display_title'] ?? $root ) ) ),
+			'description'    => $description,
+			'bundle_version' => trim( (string) ( $brain['bundle_version'] ?? '' ) ),
+			'root_meta'      => $root_meta,
+		);
+	}
+
+	/**
+	 * Brain definition for a read response, projected for the current principal.
+	 *
+	 * Principals holding the Intelligence read capability receive the full
+	 * normalized definition; everyone else receives only {@see public_fields()}.
+	 *
+	 * @param string $root Root slug.
+	 * @return array|null
+	 */
+	public static function for_response( string $root ): ?array {
+		$brain = self::get( $root );
+		if ( null === $brain || Intelligence_Capabilities::can_read() ) {
+			return $brain;
+		}
+
+		return self::public_fields( $brain );
+	}
+
+	/**
 	 * Return a status envelope for a root brain.
 	 *
 	 * @param string $root Root slug.

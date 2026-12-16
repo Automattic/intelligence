@@ -21,7 +21,7 @@
  *
  * Architecture:
  *   - Extractor scans raw `post_content` for `[[slug]]` / `[[slug|Display]]`
- *     using the same regex as {@see Intelligence_Wiki_Wikilink_Render} so
+ *     using the same scanner as {@see Intelligence_Wiki_Wikilink_Render} so
  *     the graph and the rendered frontend stay in lockstep.
  *   - Resolver reuses {@see Intelligence_Wiki_Wikilink_Render::normalize_slug()}
  *     and {@see Intelligence_Wiki_Wikilink_Render::resolve_slug()}. A single
@@ -150,9 +150,9 @@ class Intelligence_Wiki_Linkgraph {
 	 * a wikilink that does not render as a clickable anchor should not
 	 * appear in the graph.
 	 *
-	 * Uses {@see Intelligence_Wiki_Wikilink_Render::COMBINED_REGEX}, which
-	 * alternates between protected regions (`<a>`, `<code>`, `<pre>`) and
-	 * wikilink literals. Matches in protected regions are consumed first,
+	 * Uses {@see Intelligence_Wiki_Wikilink_Render::match_all()}, which
+	 * scans for protected regions (`<a>`, `<code>`, `<pre>`) and wikilink
+	 * literals in a single linear pass. Matches in protected regions are consumed first,
 	 * so we never emit an edge for a wikilink inside a code block or
 	 * existing anchor tag.
 	 *
@@ -176,15 +176,8 @@ class Intelligence_Wiki_Linkgraph {
 			return array();
 		}
 
-		$matches = array();
-		$count   = preg_match_all(
-			Intelligence_Wiki_Wikilink_Render::COMBINED_REGEX,
-			$content,
-			$matches,
-			PREG_SET_ORDER
-		);
-
-		if ( ! $count ) {
+		$matches = Intelligence_Wiki_Wikilink_Render::match_all( $content );
+		if ( empty( $matches ) ) {
 			return array();
 		}
 

@@ -262,8 +262,21 @@ class WikiUpsertHandler extends UpsertHandler {
 			$input['generated_page'] = $parameters['generated_page'];
 		}
 
-		if ( array_key_exists( 'quality_gates', $parameters ) ) {
+		// Generated pages always run the quality gates: the model cannot opt
+		// out by omitting or clearing the flag.
+		if ( ! empty( $input['generated_page'] ) ) {
+			$input['quality_gates'] = true;
+		} elseif ( array_key_exists( 'quality_gates', $parameters ) ) {
 			$input['quality_gates'] = (bool) $parameters['quality_gates'];
+		}
+
+		// Pipeline writes are automated: always review private identifiers,
+		// keep stored restricted labels, take source visibility from trusted
+		// pipeline context, and stay inside the mount.
+		$input['automated_write']   = true;
+		$input['source_visibility'] = self::resolve_source_visibility( $handler_config, $fetch_metadata );
+		if ( '' !== $mount ) {
+			$input['scope_root'] = $mount;
 		}
 
 		$call = \Intelligence_Ability_Invoker::invoke( 'intelligence/wiki-upsert', $input );
@@ -527,12 +540,14 @@ class WikiUpsertHandler extends UpsertHandler {
 				$engine_data = is_array( $metadata['_engine_data'] ?? null ) ? $metadata['_engine_data'] : array();
 				$date        = (string) ( $engine_data['original_date_gmt'] ?? $metadata['original_date_gmt'] ?? '' );
 				$source_url  = (string) ( $engine_data['source_url'] ?? $metadata['source_url'] ?? '' );
+				$visibility  = (string) ( $engine_data['source_visibility'] ?? $metadata['source_visibility'] ?? '' );
 
-				if ( '' !== $date || '' !== $source_url ) {
+				if ( '' !== $date || '' !== $source_url || '' !== $visibility ) {
 					return array_filter(
 						array(
 							'original_date_gmt' => $date,
 							'source_url'        => $source_url,
+							'source_visibility' => $visibility,
 						)
 					);
 				}
@@ -540,6 +555,45 @@ class WikiUpsertHandler extends UpsertHandler {
 		}
 
 		return array();
+	}
+
+	/**
+	 * Resolve the source visibility for a pipeline write from trusted context.
+	 *
+	 * Labels come from the handler config (operator-owned) and the fetch step
+	 * metadata (provider-owned), never from model output. The most restrictive
+	 * known label wins; when neither source supplies a known label the write
+	 * fails closed to source-restricted.
+	 *
+	 * @param array $handler_config Handler configuration.
+	 * @param array $fetch_metadata Fetch step metadata for the current job.
+	 * @return string Normalized visibility label.
+	 */
+	public static function resolve_source_visibility( array $handler_config, array $fetch_metadata ): string {
+		if ( ! class_exists( '\Intelligence_Access_Provenance' ) ) {
+			return 'source-restricted';
+		}
+
+		$restricted = \Intelligence_Access_Provenance::VISIBILITY_SOURCE_RESTRICTED;
+		$labels     = array();
+		foreach ( array( $handler_config['source_visibility'] ?? '', $fetch_metadata['source_visibility'] ?? '' ) as $raw ) {
+			$label = \Intelligence_Access_Provenance::normalize_visibility( $raw );
+			if ( \Intelligence_Access_Provenance::VISIBILITY_UNKNOWN !== $label ) {
+				$labels[] = $label;
+			}
+		}
+
+		if ( empty( $labels ) ) {
+			return $restricted;
+		}
+
+		foreach ( $labels as $label ) {
+			if ( \Intelligence_Access_Provenance::is_restricted_visibility( $label ) ) {
+				return $label;
+			}
+		}
+
+		return \Intelligence_Access_Provenance::VISIBILITY_PUBLIC;
 	}
 
 	/**

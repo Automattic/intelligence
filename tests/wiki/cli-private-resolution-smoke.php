@@ -244,7 +244,12 @@ namespace {
 	intel_assert( true === $read_slug['success'], 'private article resolves by slug in CLI' );
 	intel_assert( true === $read_path['success'], 'private article resolves by path in CLI' );
 	intel_assert( true === $list['success'], 'private list succeeds in CLI' );
-	intel_assert( 2 === count( array_filter( $list['results'], static fn( array $article ): bool => 'private' === $article['status'] ) ), 'private list includes upserted private articles' );
+	$private_slugs = array_map(
+		static fn( array $article ): string => (string) ( $article['slug'] ?? '' ),
+		array_filter( $list['results'], static fn( array $article ): bool => 'private' === $article['status'] )
+	);
+	intel_assert( in_array( 'private-leaf', $private_slugs, true ) && in_array( 'private-top-level', $private_slugs, true ), 'private list includes upserted private articles' );
+	intel_assert( in_array( 'private-root', $private_slugs, true ) && in_array( 'subsection', $private_slugs, true ), 'auto-created parents of a private article are private' );
 
 	echo "\nAll CLI private wiki resolution smoke tests passed.\n";
 }

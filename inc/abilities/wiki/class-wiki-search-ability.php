@@ -128,7 +128,7 @@ class Intelligence_Wiki_Search_Ability extends Intelligence_Wiki_Ability_Base {
 			if ( '' !== $scoped_root && ! self::article_is_in_scoped_root( $article, $scoped_root ) ) {
 				continue;
 			}
-			if ( ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_post_sources( (int) $post->ID ) ) {
+			if ( ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_result( (int) $post->ID, (string) $post->post_status, $post ) ) {
 				++$omitted;
 				continue;
 			}
@@ -169,6 +169,8 @@ class Intelligence_Wiki_Search_Ability extends Intelligence_Wiki_Ability_Base {
 			'results' => $results,
 			'count'   => count( $results ),
 		);
+
+		$omitted = Intelligence_Wiki_Public_Read_Policy::reportable_omitted( $omitted );
 		if ( $omitted > 0 ) {
 			$result['omitted']     = $omitted;
 			$result['diagnostics'] = Intelligence_Wiki_Public_Read_Policy::omission_diagnostics( $omitted );

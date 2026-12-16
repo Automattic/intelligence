@@ -43,10 +43,14 @@ class Intelligence_Tcp_Transport extends AbstractTransport {
 
 	private string $read_buffer = '';
 
-	public function __construct( string $host, int $port, float $connect_timeout = 5.0 ) {
+	/** Per-bridge client auth token presented in the first frame. */
+	private string $auth_token;
+
+	public function __construct( string $host, int $port, float $connect_timeout = 5.0, string $auth_token = '' ) {
 		$this->host            = $host;
 		$this->port            = $port;
 		$this->connect_timeout = $connect_timeout;
+		$this->auth_token      = $auth_token;
 	}
 
 	/**
@@ -69,6 +73,15 @@ class Intelligence_Tcp_Transport extends AbstractTransport {
 
 		if ( false === $socket ) {
 			throw new TransportException( "Failed to connect to MCP bridge at {$this->host}:{$this->port}: {$errstr}" );
+		}
+
+		// The bridge closes any client whose first frame lacks its token.
+		if ( '' !== $this->auth_token ) {
+			$frame = (string) json_encode( array( 'intelligence_bridge_auth' => $this->auth_token ) ) . "\n"; // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- The standalone MCP client also runs without WordPress loaded.
+			if ( strlen( $frame ) !== (int) fwrite( $socket, $frame ) ) {
+				fclose( $socket );
+				throw new TransportException( "Failed to authenticate to MCP bridge at {$this->host}:{$this->port}" );
+			}
 		}
 
 		$this->socket    = $socket;

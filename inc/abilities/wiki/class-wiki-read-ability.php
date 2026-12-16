@@ -85,23 +85,33 @@ class Intelligence_Wiki_Read_Ability extends Intelligence_Wiki_Ability_Base {
 			);
 		}
 
+		$not_found = array(
+			'success' => false,
+			'message' => 'Wiki article not found.',
+		);
+
+		// Principals that may not see omitted pages get one response for missing,
+		// unpublished, password-protected, and source-restricted articles.
+		$privileged = Intelligence_Wiki_Public_Read_Policy::can_see_omitted_results();
+
 		$post_id = Intelligence_Wiki_Helpers::resolve_article_id( $slug );
 		if ( is_wp_error( $post_id ) ) {
-			return array(
+			return $privileged ? array(
 				'success' => false,
 				'message' => $post_id->get_error_message(),
-			);
+			) : $not_found;
 		}
 
 		$post = get_post( $post_id );
 		if ( ! $post instanceof WP_Post || ! Intelligence_Wiki_Helpers::can_read_status( (string) $post->post_status ) ) {
-			return array(
-				'success' => false,
-				'message' => 'Wiki article not found.',
-			);
+			return $not_found;
 		}
 
-		if ( class_exists( 'Intelligence_Wiki_Public_Read_Policy' ) && ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_post_sources( (int) $post_id ) ) {
+		if ( ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_result( (int) $post_id, (string) $post->post_status, $post ) ) {
+			if ( ! $privileged ) {
+				return $not_found;
+			}
+
 			return array(
 				'success'     => false,
 				'message'     => 'Wiki article cites source-restricted material and requires an authorized principal.',
@@ -129,6 +139,7 @@ class Intelligence_Wiki_Read_Ability extends Intelligence_Wiki_Ability_Base {
 			'orderby'        => 'menu_order title',
 			'order'          => 'ASC',
 		) );
+		$children = Intelligence_Wiki_Public_Read_Policy::filter_wiki_results( $children )['items'];
 
 		// post_content is raw markdown — see Intelligence_Wiki_Format
 		// for the storage contract and the wp_insert_post_data hook

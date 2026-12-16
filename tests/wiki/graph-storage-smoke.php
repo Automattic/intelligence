@@ -224,6 +224,7 @@ $GLOBALS['wpdb']          = new Intelligence_Graph_Test_WPDB();
 $GLOBALS['intel_options'] = array();
 $GLOBALS['intel_filters'] = array();
 
+require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-capabilities.php';
 require_once dirname( __DIR__, 2 ) . '/inc/wiki/class-intelligence-wiki-roots.php';
 require_once dirname( __DIR__, 2 ) . '/inc/wiki/register-bundled-brains.php';
 require_once dirname( __DIR__, 2 ) . '/inc/wiki/class-intelligence-wiki-provenance.php';
@@ -502,6 +503,7 @@ foreach ( range( 1, 6 ) as $index ) {
 		'canonical_id' => 'alpha-fixture-' . $index,
 		'label'        => 'Alpha Fixture ' . $index,
 		'type'         => 'concept',
+		'page_id'      => 501,
 	) );
 }
 Intelligence_Wiki_Graph_Store::upsert_entity( 'acme', array(
@@ -509,11 +511,13 @@ Intelligence_Wiki_Graph_Store::upsert_entity( 'acme', array(
 	'label'        => 'Zebra Operations Runbook',
 	'type'         => 'process',
 	'aliases'      => array( 'Incident Operations Runbook' ),
+	'page_id'      => 501,
 ) );
 Intelligence_Wiki_Graph_Store::upsert_entity( 'acme', array(
 	'canonical_id' => 'incident-archive',
 	'label'        => 'Incident Archive',
 	'type'         => 'document',
+	'page_id'      => 501,
 ) );
 
 $late_match = Intelligence_Wiki_Graph_Search_Entities_Ability::execute( array( 'root' => 'acme', 'query' => 'Incident Operations Runbook', 'limit' => 1 ) );
@@ -538,6 +542,7 @@ $payments_relation = Intelligence_Wiki_Graph_Store::upsert_relation( 'woocommerc
 	'predicate'   => 'depends_on',
 	'object'      => 'woocommerce:api:store-api',
 	'object_kind' => 'entity',
+	'page_id'     => 104,
 	'provenance'  => array( 'provider' => 'docs', 'source_id' => '125' ),
 ) );
 intel_assert( true === $payments_relation['success'], 'relation endpoints resolve through canonical aliases' );
@@ -622,6 +627,7 @@ $literal_relation = Intelligence_Wiki_Graph_Store::upsert_relation( 'woocommerce
 	'object_kind'  => 'literal',
 	'object_label' => 'Checkout migration window',
 	'confidence'   => 0.6,
+	'page_id'      => 201,
 ) );
 intel_assert( true === $literal_relation['success'], 'literal relation writes for analytics fixture' );
 

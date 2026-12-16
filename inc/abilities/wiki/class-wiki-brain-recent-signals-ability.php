@@ -163,7 +163,7 @@ class Intelligence_Wiki_Brain_Recent_Signals_Ability extends Intelligence_Wiki_A
 		return array(
 			'success'     => true,
 			'root'        => $root,
-			'brain'       => class_exists( 'Intelligence_Wiki_Brains' ) ? Intelligence_Wiki_Brains::get( $root ) : null,
+			'brain'       => class_exists( 'Intelligence_Wiki_Brains' ) ? Intelligence_Wiki_Brains::for_response( $root ) : null,
 			'range'       => array(
 				'since' => $since,
 				'until' => $until,

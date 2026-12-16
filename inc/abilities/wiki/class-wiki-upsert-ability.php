@@ -158,6 +158,19 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 						'type'        => 'boolean',
 						'description' => 'When true, reject or stage generated pages that lack identity, provenance, freshness, or useful content.',
 					),
+					'automated_write'   => array(
+						'type'        => 'boolean',
+						'description' => 'Set by automated callers such as pipeline handlers. Always runs the private-identifier review and never lowers a stored restricted source visibility label.',
+					),
+					'source_visibility' => array(
+						'type'        => 'string',
+						'enum'        => array( 'public', 'private-site', 'internal', 'source-restricted' ),
+						'description' => 'Visibility applied to provenance records that are not already restricted. When restricted and no provenance is supplied, a placeholder source record carrying the label is stored so public reads stay closed.',
+					),
+					'scope_root'        => array(
+						'type'        => 'string',
+						'description' => 'Optional wiki root path. When set, identity resolution, slug reuse, similar-page matching, and reparenting are confined to this subtree.',
+					),
 				),
 			),
 			'output_schema' => array(
@@ -288,6 +301,11 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 			);
 		}
 
+		$visibility_floor = self::visibility_floor_from_input( $input );
+		if ( '' !== $visibility_floor && ! empty( $input['provenance'] ) && is_array( $input['provenance'] ) ) {
+			$input['provenance'] = self::apply_visibility_floor( $input['provenance'], $visibility_floor );
+		}
+
 		// Wiki post_content is raw markdown. The agent's input lands in
 		// wp_posts verbatim — see Intelligence_Wiki_Format for the
 		// storage contract.
@@ -323,6 +341,7 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 
 		$parent_ref       = trim( (string) ( $input['parent'] ?? '' ) );
 		$write_parent_ref = $parent_ref;
+		$scope_root       = self::normalize_path( (string) ( $input['scope_root'] ?? '' ) );
 
 		// Identity resolution. Preferred path: explicit slug/path/ID. Falls
 		// back to deriving a slug from the title within the scope of the
@@ -358,6 +377,13 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 		$root_path   = self::root_path_from_identity_inputs( $parent_ref, (string) ( $input['slug'] ?? '' ), $target_path );
 		$identity    = array();
 
+		if ( '' !== $scope_root ) {
+			$scope_error = self::write_scope_error( $scope_root, $dm_input, $write_parent_ref );
+			if ( '' !== $scope_error ) {
+				return self::scope_rejection( $scope_error, $scope_root );
+			}
+		}
+
 		if ( class_exists( 'Intelligence_Wiki_Provenance' ) && self::is_generated_page_input( $input ) ) {
 			$identity    = self::build_generated_identity( $input, $root_path, $target_path, $content_hash );
 			$target_path = self::apply_generated_target_path_to_write_input( $identity, $target_path, $dm_input, $write_parent_ref );
@@ -381,31 +407,19 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 						'quality' => $quality,
 					);
 				}
-
-				$private_identifier_findings = Intelligence_Wiki_Provenance::detect_private_identifiers( $markdown );
-				if ( ! empty( $private_identifier_findings ) ) {
-					$staged = self::stage_generated_page_private_identifier_review( $input, $identity, $private_identifier_findings );
-					if ( ! empty( $staged['success'] ) ) {
-						return array(
-							'success'  => true,
-							'action'   => 'staged',
-							'message'  => 'Generated wiki article contains private identifiers and was staged for review.',
-							'findings' => $private_identifier_findings,
-							'pending'  => $staged,
-						);
-					}
-
-					return array(
-						'success'  => false,
-						'action'   => 'rejected',
-						'message'  => 'Generated wiki article contains private identifiers and requires review before publish.',
-						'findings' => $private_identifier_findings,
-						'pending'  => $staged,
-					);
-				}
 			}
 
 			$identity_matches = Intelligence_Wiki_Provenance::find_posts_by_generated_identity( $identity );
+			if ( '' !== $scope_root ) {
+				// In-root matches are reusable. An out-of-root match is only
+				// reusable when its stored identity places it inside this root,
+				// so the write relocates it back under the root.
+				$identity_matches = array_values( array_filter(
+					$identity_matches,
+					static fn( $post_id ): bool => Intelligence_Wiki_Helpers::is_within_write_root( (int) $post_id, $scope_root )
+						|| self::stored_identity_within_root( (int) $post_id, $scope_root )
+				) );
+			}
 			if ( empty( $dm_input['post_id'] ) && ! empty( $identity_matches ) ) {
 				$dm_input['post_id'] = (int) $identity_matches[0];
 				unset( $dm_input['slug'] );
@@ -413,8 +427,32 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 			}
 		}
 
+		if ( class_exists( 'Intelligence_Wiki_Provenance' ) && ( ! empty( $input['quality_gates'] ) || ! empty( $input['automated_write'] ) ) ) {
+			$private_identifier_findings = Intelligence_Wiki_Provenance::detect_private_identifiers( $markdown );
+			if ( ! empty( $private_identifier_findings ) ) {
+				$staged = self::stage_generated_page_private_identifier_review( $input, $identity, $private_identifier_findings );
+				if ( ! empty( $staged['success'] ) ) {
+					return array(
+						'success'  => true,
+						'action'   => 'staged',
+						'message'  => 'Generated wiki article contains private identifiers and was staged for review.',
+						'findings' => $private_identifier_findings,
+						'pending'  => $staged,
+					);
+				}
+
+				return array(
+					'success'  => false,
+					'action'   => 'rejected',
+					'message'  => 'Generated wiki article contains private identifiers and requires review before publish.',
+					'findings' => $private_identifier_findings,
+					'pending'  => $staged,
+				);
+			}
+		}
+
 		if ( empty( $dm_input['post_id'] ) && class_exists( 'Intelligence_Wiki_Provenance' ) && ! empty( $input['provenance'] ) && is_array( $input['provenance'] ) ) {
-			$existing_id = self::resolve_existing_post_by_provenance( $input['provenance'], $root_path );
+			$existing_id = self::resolve_existing_post_by_provenance( $input['provenance'], '' !== $scope_root ? $scope_root : $root_path );
 			if ( $existing_id > 0 ) {
 				$dm_input['post_id'] = $existing_id;
 				unset( $dm_input['slug'] );
@@ -438,7 +476,15 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 			) );
 
 			if ( ! empty( $similar ) ) {
-				$safe_decision     = self::classify_generated_page_candidates( $similar, $title, $target_path );
+				// Only in-root candidates may be reused; out-of-root matches
+				// remain review signals and send the write to staging.
+				$reusable          = '' === $scope_root ? $similar : array_values( array_filter(
+					$similar,
+					static fn( array $candidate ): bool => Intelligence_Wiki_Helpers::is_within_write_root( (int) ( $candidate['post_id'] ?? 0 ), $scope_root )
+				) );
+				$safe_decision     = empty( $reusable )
+					? array( 'action' => 'manual_review' )
+					: self::classify_generated_page_candidates( $reusable, $title, $target_path );
 				$safe_candidate_id = (int) ( $safe_decision['post_id'] ?? 0 );
 				if ( $safe_candidate_id > 0 ) {
 					$dm_input['post_id'] = $safe_candidate_id;
@@ -469,12 +515,21 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 			}
 		}
 
+		// Re-check confinement after generated-page matching may have
+		// retargeted the write, before any parent stub is created.
+		if ( '' !== $scope_root ) {
+			$scope_error = self::write_scope_error( $scope_root, $dm_input, $write_parent_ref );
+			if ( '' !== $scope_error ) {
+				return self::scope_rejection( $scope_error, $scope_root );
+			}
+		}
+
 		// Resolve the write parent only after generated-page preflight has had
 		// a chance to reject or stage the write. Resolving slug paths creates
 		// auto-stub wiki nodes, so doing it earlier leaves visible empty leaves
 		// behind when the article never gets written.
 		if ( '' !== $write_parent_ref && '0' !== $write_parent_ref ) {
-			$resolved = Intelligence_Wiki_Helpers::resolve_write_parent( $write_parent_ref );
+			$resolved = Intelligence_Wiki_Helpers::resolve_write_parent( $write_parent_ref, (string) $dm_input['post_status'] );
 			if ( is_wp_error( $resolved ) ) {
 				return array(
 					'success' => false,
@@ -507,10 +562,14 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 		$action = $dm_result['action'] ?? 'updated';
 
 		$sources = array();
-		if ( class_exists( 'Intelligence_Wiki_Provenance' ) && ! empty( $input['provenance'] ) && is_array( $input['provenance'] ) ) {
-			foreach ( $input['provenance'] as $record ) {
+		$records = is_array( $input['provenance'] ?? null ) ? $input['provenance'] : array();
+		if ( empty( $records ) && '' !== $visibility_floor && class_exists( 'Intelligence_Access_Provenance' ) && Intelligence_Access_Provenance::is_restricted_visibility( $visibility_floor ) ) {
+			$records = array( self::placeholder_source_record( $visibility_floor ) );
+		}
+		if ( class_exists( 'Intelligence_Wiki_Provenance' ) && ! empty( $records ) ) {
+			foreach ( $records as $record ) {
 				if ( is_array( $record ) ) {
-					$source = Intelligence_Wiki_Provenance::upsert_source( $post_id, $record );
+					$source = Intelligence_Wiki_Provenance::upsert_source( $post_id, $record, ! empty( $input['automated_write'] ) );
 					if ( is_wp_error( $source ) ) {
 						return self::post_effect_failure( $outcome, 'provenance', $source );
 					}
@@ -704,6 +763,155 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 				'operation'         => $operation,
 				'recovery_required' => true,
 			)
+		);
+	}
+
+	/**
+	 * Resolve the caller-supplied visibility floor, or '' when none applies.
+	 */
+	private static function visibility_floor_from_input( array $input ): string {
+		if ( ! class_exists( 'Intelligence_Access_Provenance' ) || empty( $input['source_visibility'] ) ) {
+			return '';
+		}
+
+		$visibility = Intelligence_Access_Provenance::normalize_visibility( $input['source_visibility'] );
+
+		return Intelligence_Access_Provenance::VISIBILITY_UNKNOWN === $visibility ? '' : $visibility;
+	}
+
+	/**
+	 * Apply a visibility floor to provenance records.
+	 *
+	 * Records already carrying a restricted label keep it; every other record
+	 * (public, missing, or unknown) takes the floor.
+	 *
+	 * @param array  $records    Raw provenance records.
+	 * @param string $visibility Normalized visibility floor.
+	 * @return array
+	 */
+	private static function apply_visibility_floor( array $records, string $visibility ): array {
+		foreach ( $records as $index => $record ) {
+			if ( ! is_array( $record ) ) {
+				continue;
+			}
+
+			if ( Intelligence_Access_Provenance::is_restricted_visibility( $record['source_visibility'] ?? $record['visibility'] ?? '' ) ) {
+				continue;
+			}
+
+			unset( $record['visibility'] );
+			$record['source_visibility'] = $visibility;
+			$records[ $index ]           = $record;
+		}
+
+		return $records;
+	}
+
+	/**
+	 * Source record stored when a restricted write supplies no provenance.
+	 *
+	 * Carries no source ID or URL, so it never matches other pages during
+	 * provenance-based identity resolution.
+	 */
+	private static function placeholder_source_record( string $visibility ): array {
+		return array(
+			'provider'          => 'intelligence',
+			'title'             => 'Automated wiki write',
+			'source_visibility' => $visibility,
+		);
+	}
+
+	/**
+	 * Check that a pending write stays inside the confined wiki root.
+	 *
+	 * Covers the matched post (numeric slug, resolved slug path, provenance,
+	 * generated-identity, or similar-page match) and the path the article will
+	 * land at (parent plus leaf slug), including top-level creates.
+	 *
+	 * @param string $scope_root       Normalized root path.
+	 * @param array  $dm_input         Pending write payload.
+	 * @param string $write_parent_ref Parent reference resolved after preflight.
+	 * @return string Error message, or empty string when the write is in scope.
+	 */
+	private static function write_scope_error( string $scope_root, array $dm_input, string $write_parent_ref ): string {
+		$post_id    = (int) ( $dm_input['post_id'] ?? 0 );
+		$parent_ref = trim( $write_parent_ref );
+		$has_parent = '' !== $parent_ref && '0' !== $parent_ref;
+		$leaf       = sanitize_title( (string) ( $dm_input['slug'] ?? '' ) );
+
+		if ( $post_id > 0 ) {
+			$post = get_post( $post_id );
+			if ( ! $post instanceof \WP_Post ) {
+				return sprintf( 'Wiki article #%d was not found inside the write root /%s.', $post_id, $scope_root );
+			}
+
+			$in_root = Intelligence_Wiki_Helpers::is_within_write_root( $post_id, $scope_root );
+			if ( ! $in_root && ( ! $has_parent || ! self::stored_identity_within_root( $post_id, $scope_root ) ) ) {
+				return sprintf( 'Wiki article #%d is outside the write root /%s.', $post_id, $scope_root );
+			}
+
+			if ( ! $has_parent ) {
+				// Updating an in-root post in place.
+				return '';
+			}
+
+			if ( '' === $leaf ) {
+				$leaf = (string) $post->post_name;
+			}
+		}
+
+		$parent_path = '';
+		if ( $has_parent ) {
+			if ( ctype_digit( $parent_ref ) ) {
+				$parent = get_post( (int) $parent_ref );
+				if ( ! $parent instanceof \WP_Post || 'wiki' !== $parent->post_type ) {
+					return sprintf( 'Parent %s is outside the write root /%s.', $parent_ref, $scope_root );
+				}
+				$parent_path = Intelligence_Wiki_Helpers::build_path( $parent );
+			} else {
+				$parent_path = $parent_ref;
+			}
+		}
+
+		// The written article lands at parent/leaf: it must be the root itself
+		// or sit below it.
+		$target = trim( $parent_path . '/' . $leaf, '/' );
+		if ( '' !== $leaf && Intelligence_Wiki_Helpers::is_within_write_root( $target, $scope_root ) ) {
+			return '';
+		}
+
+		return sprintf( 'Wiki path %s is outside the write root /%s.', '' !== $target ? $target : '(top level)', $scope_root );
+	}
+
+	/**
+	 * Whether a post's stored generated identity targets a path inside the root.
+	 *
+	 * Such a post was generated for this root, so a confined write may move it
+	 * back under the root. The landing path is still checked separately.
+	 */
+	private static function stored_identity_within_root( int $post_id, string $scope_root ): bool {
+		if ( ! class_exists( 'Intelligence_Wiki_Provenance' ) ) {
+			return false;
+		}
+
+		$stored = Intelligence_Wiki_Provenance::get_generated_identity( $post_id );
+		$path   = self::normalize_path( (string) ( $stored['target_path'] ?? '' ) );
+
+		return '' !== $path && Intelligence_Wiki_Helpers::is_within_write_root( $path, $scope_root );
+	}
+
+	/**
+	 * Build the rejection returned when a confined write leaves its root.
+	 */
+	private static function scope_rejection( string $message, string $scope_root ): array {
+		return array(
+			'success'    => false,
+			'outcome'    => 'rejected',
+			'retry_safe' => true,
+			'action'     => 'rejected',
+			'error_code' => 'wiki_write_outside_root',
+			'message'    => $message,
+			'scope_root' => $scope_root,
 		);
 	}
 

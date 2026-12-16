@@ -47,6 +47,15 @@
  *   --state-dir=PATH        Where to write the state file. Default ~/.intelligence.
  *   --server-key=NAME       State-file basename suffix. Default 'default'.
  *   --instance-token=TOKEN  Unique manager-issued ownership token.
+ *
+ * Client authentication: the bridge generates a random per-instance auth
+ * token and records it in its owner-only (0600) state file. Every client must
+ * send `{"intelligence_bridge_auth":"<token>"}` as its first line; any other
+ * client is disconnected before an upstream server is attached.
+ *
+ * Upstream env: values in INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON (base64 JSON
+ * object) are removed from the bridge's own environment and passed only to
+ * the upstream MCP servers, not to helper processes such as npx resolution.
  *   --https-proxy=URL       Forwarded to the spawned MCP server.
  *   --http-proxy=URL        Forwarded to the spawned MCP server.
  *
@@ -65,8 +74,9 @@
  * --exit-idle, a package update reaches upstreams on the next bridge start.
  */
 import { spawn } from 'child_process';
+import { randomBytes, timingSafeEqual } from 'crypto';
 import net from 'net';
-import { writeFileSync, readFileSync, unlinkSync, existsSync, mkdirSync } from 'fs';
+import { writeFileSync, readFileSync, unlinkSync, existsSync, mkdirSync, chmodSync, statSync, renameSync } from 'fs';
 import { basename, delimiter, dirname, join } from 'path';
 
 const args = Object.fromEntries(
@@ -88,6 +98,11 @@ const stateDir = args['state-dir'] || join(process.env.HOME, '.intelligence');
 const serverKey = args['server-key'] || 'default';
 const instanceToken = args['instance-token'] || '';
 const stateFile = join(stateDir, `mcp-bridge-${serverKey}.json`);
+
+// Per-instance client auth token. Only the owner-only state file carries it.
+const authToken = randomBytes(32).toString('hex');
+const AUTH_FRAME_TIMEOUT_MS = 5000;
+const AUTH_FRAME_MAX_BYTES = 1024;
 
 // Concurrent-client ceiling. 8 is a generous default for a personal-agent
 // install (chat-orchestrator + pipeline AS workers + CLI + REST), low
@@ -141,7 +156,15 @@ const WARM_MAX_AGE_MS = (() => {
 const WARM_INIT_TIMEOUT_MS = 60 * 1000;
 
 if (!existsSync(stateDir)) {
-	mkdirSync(stateDir, { recursive: true });
+	mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+}
+// Keep the state directory owner-only when this user owns it.
+try {
+	if (typeof process.getuid === 'function' && statSync(stateDir).uid === process.getuid()) {
+		chmodSync(stateDir, 0o700);
+	}
+} catch {
+	// Leave an unreadable or foreign directory as it is; the state file is still 0600.
 }
 
 function prependPathSegment(pathValue, segment) {
@@ -149,23 +172,21 @@ function prependPathSegment(pathValue, segment) {
 	return [segment, ...parts.filter(part => part !== segment)].join(delimiter);
 }
 
-function applyEncodedChildEnv(env) {
-	const encoded = env.INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON;
-	delete env.INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON;
-
-	if (!encoded) return;
+function decodeChildEnv(encoded) {
+	const env = {};
+	if (!encoded) return env;
 
 	let decoded;
 	try {
 		decoded = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
 	} catch (error) {
 		console.error(`Ignoring invalid INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON: ${error.message}`);
-		return;
+		return env;
 	}
 
 	if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
 		console.error('Ignoring invalid INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON: expected object');
-		return;
+		return env;
 	}
 
 	for (const [key, value] of Object.entries(decoded)) {
@@ -173,22 +194,25 @@ function applyEncodedChildEnv(env) {
 		if (value === null || value === undefined) continue;
 		env[key] = String(value);
 	}
+	return env;
 }
 
 // Build env once at boot. The MCP server inherits this for every spawn —
-// proxy settings and any auth env that arrived on the bridge process
-// (~/.mcp-auth/ tokens, JWT_TOKEN, etc.) propagate to all upstream
-// instances without per-spawn rebuilds.
+// proxy settings and the upstream-only env (JWT_TOKEN, etc.) propagate to all
+// upstream instances without per-spawn rebuilds. Helper processes get
+// `baseEnv`, which carries no upstream-only values.
 //
 // Detached bridge processes can run under an absolute Node binary while PATH
 // lacks that binary's directory. Prepending dirname(process.execPath) lets
 // sibling tools installed with Node (npx, npm, pnpm, etc.) resolve when server
 // config uses bare commands like `npx`.
-const childEnv = { ...process.env };
-childEnv.PATH = prependPathSegment(childEnv.PATH, dirname(process.execPath));
-applyEncodedChildEnv(childEnv);
-if (args['https-proxy']) childEnv.HTTPS_PROXY = args['https-proxy'];
-if (args['http-proxy']) childEnv.HTTP_PROXY = args['http-proxy'];
+const upstreamEnv = decodeChildEnv(process.env.INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON);
+delete process.env.INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON;
+const baseEnv = { ...process.env };
+baseEnv.PATH = prependPathSegment(baseEnv.PATH, dirname(process.execPath));
+if (args['https-proxy']) baseEnv.HTTPS_PROXY = args['https-proxy'];
+if (args['http-proxy']) baseEnv.HTTP_PROXY = args['http-proxy'];
+const childEnv = { ...baseEnv, ...upstreamEnv };
 
 // JSON-RPC 2.0 server-error range is -32000 to -32099. -32000 is the
 // conventional "server error" slot for transport-level conditions.
@@ -281,6 +305,8 @@ function rejectBusy(socket) {
 
 	socket.on('data', onData);
 	socket.on('error', onError);
+	// Authentication pauses the socket; reading resumes once a handler is attached.
+	socket.resume();
 }
 
 /**
@@ -851,6 +877,7 @@ function acceptClient(socket) {
 			socket.on('data', learn);
 		}
 		attachClient(socket, '', null);
+		socket.resume();
 		refillWarmPool();
 		return;
 	}
@@ -895,6 +922,63 @@ function acceptClient(socket) {
 	const timer = setTimeout(decide, REJECT_FIRST_FRAME_TIMEOUT_MS);
 	socket.on('data', onData);
 	socket.on('close', onEarlyClose);
+	socket.resume();
+}
+
+/**
+ * Require the per-instance auth token as the client's first line. A client
+ * that sends anything else, too much, or nothing in time is destroyed before
+ * it can reach an upstream server. On success the socket is left paused with
+ * any bytes after the auth line unshifted for the connection handlers.
+ */
+function authenticateClient(socket, onAuthenticated) {
+	let buffer = Buffer.alloc(0);
+	let settled = false;
+	const expected = Buffer.from(authToken, 'utf8');
+
+	const settle = ok => {
+		if (settled) return;
+		settled = true;
+		clearTimeout(timer);
+		socket.pause();
+		socket.removeListener('data', onData);
+		socket.removeListener('error', onError);
+		socket.removeListener('close', onClose);
+		if (!ok) {
+			socket.destroy();
+			return;
+		}
+		if (socket.destroyed) return;
+		onAuthenticated();
+	};
+
+	const onData = chunk => {
+		buffer = Buffer.concat([buffer, chunk]);
+		const newline = buffer.indexOf(0x0a);
+		if (newline === -1) {
+			if (buffer.length > AUTH_FRAME_MAX_BYTES) settle(false);
+			return;
+		}
+		const frame = parseFrame(buffer.subarray(0, newline).toString('utf8'));
+		const presented = frame && typeof frame.intelligence_bridge_auth === 'string'
+			? Buffer.from(frame.intelligence_bridge_auth, 'utf8')
+			: Buffer.alloc(0);
+		if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) {
+			settle(false);
+			return;
+		}
+		const rest = buffer.subarray(newline + 1);
+		socket.pause();
+		if (rest.length > 0) socket.unshift(rest);
+		settle(true);
+	};
+	const onError = () => settle(false);
+	const onClose = () => settle(false);
+	const timer = setTimeout(() => settle(false), AUTH_FRAME_TIMEOUT_MS);
+
+	socket.on('data', onData);
+	socket.on('error', onError);
+	socket.once('close', onClose);
 }
 
 let shuttingDown = false;
@@ -1032,7 +1116,7 @@ function resolveNpxPackage() {
 		try {
 			child = spawn(command, resolveArgs, {
 				env: {
-					...childEnv,
+					...baseEnv,
 					INTELLIGENCE_BRIDGE_NPX_PACKAGE: name,
 					INTELLIGENCE_BRIDGE_NPX_RESOLVER: NPX_RESOLVER_SCRIPT,
 				},
@@ -1091,6 +1175,10 @@ if (isNpxCommand) {
 }
 
 const server = net.createServer(socket => {
+	authenticateClient(socket, () => acceptAuthenticated(socket));
+});
+
+function acceptAuthenticated(socket) {
 	clearExitIdleTimer();
 	if (upstreamResolved) {
 		handleConnection(socket);
@@ -1105,7 +1193,7 @@ const server = net.createServer(socket => {
 	socket.on('error', entry.onError);
 	socket.once('close', entry.onClose);
 	pendingConnections.push(entry);
-});
+}
 
 function handleConnection(socket) {
 	clearExitIdleTimer();
@@ -1139,12 +1227,13 @@ server.listen(port, '127.0.0.1', () => {
 		port: actualPort,
 		serverKey,
 		instanceToken,
+		authToken,
 		command,
 		args: commandArgs,
 		startedAt: new Date().toISOString(),
 	};
 
-	writeFileSync(stateFile, JSON.stringify(state, null, 2));
+	writeStateFile(JSON.stringify(state, null, 2));
 	armExitIdleTimer();
 	const idleSummary = IDLE_TIMEOUT_MS === 0 ? 'disabled' : `${IDLE_TIMEOUT_MS / 1000}s`;
 	console.error(
@@ -1153,6 +1242,18 @@ server.listen(port, '127.0.0.1', () => {
 		`exit-idle=${EXIT_IDLE_MS === 0 ? 'disabled' : `${EXIT_IDLE_MS / 1000}s`}, warm=${WARM_TARGET})`
 	);
 });
+
+/**
+ * Write the state file owner-only (0600) and atomically, so the auth token is
+ * never readable by other users, even briefly.
+ */
+function writeStateFile(contents) {
+	const tmp = `${stateFile}.${process.pid}.tmp`;
+	try { unlinkSync(tmp); } catch {}
+	writeFileSync(tmp, contents, { mode: 0o600, flag: 'wx' });
+	chmodSync(tmp, 0o600);
+	renameSync(tmp, stateFile);
+}
 
 function cleanup() {
 	shuttingDown = true;

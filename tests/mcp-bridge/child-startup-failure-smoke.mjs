@@ -17,6 +17,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import os from 'os';
+import { connectBridge, trackBridgeState } from './bridge-client.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BRIDGE = join(__dirname, '..', '..', 'bin', 'mcp-bridge.mjs');
@@ -51,7 +52,7 @@ function bootBridge(stateDir, serverSource, key) {
 /** Send lines, then collect everything until the socket closes. */
 function exchange(port, lines) {
 	return new Promise((resolve, reject) => {
-		const socket = net.createConnection({ host: '127.0.0.1', port }, () => {
+		const socket = connectBridge(port, () => {
 			for (const line of lines) socket.write(line + '\n');
 		});
 		let buf = '';
@@ -66,6 +67,7 @@ const initialize = id => JSON.stringify({ jsonrpc: '2.0', id, method: 'initializ
 
 async function run() {
 	const stateDir = mkdtempSync(join(os.tmpdir(), 'mcp-bridge-startup-failure-'));
+	trackBridgeState(stateDir);
 	const bridges = [];
 	try {
 		console.log('\n[1] a child that dies before answering is reported with its real error');

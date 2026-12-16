@@ -212,6 +212,11 @@ function intel_register_user( int $id, array $caps = array(), bool $is_admin = f
  * exceptions.
  */
 class Intelligence_Wiki_Import_Ability {
+	public static function execute_trusted( array $input ): array {
+		$GLOBALS['intel_import_trusted'] = true;
+		return self::execute( $input );
+	}
+
 	public static function execute( array $input ): array {
 		// Snapshot on-disk staged files BEFORE returning so the
 		// listener's tempdir cleanup hasn't run yet.

@@ -466,7 +466,65 @@ class Intelligence_Wiki_Brain_Normalizer {
 		$normalized['focus_terms']       = array_values( array_unique( $focus_terms ) );
 		$normalized['relation_metadata'] = self::normalize_graph_relation_metadata( (array) ( $policy['relation_metadata'] ?? array() ) );
 
+		// Review exceptions consumed by Intelligence_Wiki_Graph_Write_Policy.
+		$risky_predicates = array();
+		foreach ( (array) ( $policy['risky_predicates'] ?? array() ) as $predicate ) {
+			$predicate = self::normalize_graph_policy_predicate( (string) $predicate );
+			if ( '' !== $predicate ) {
+				$risky_predicates[] = $predicate;
+			}
+		}
+		if ( ! empty( $risky_predicates ) ) {
+			$normalized['risky_predicates'] = array_values( array_unique( $risky_predicates ) );
+		}
+
+		if ( is_numeric( $policy['default_confidence_threshold'] ?? null ) ) {
+			$normalized['default_confidence_threshold'] = self::normalize_graph_policy_threshold( $policy['default_confidence_threshold'] );
+		}
+
+		foreach ( array( 'confidence_thresholds', 'source_confidence_thresholds' ) as $key ) {
+			$map = array();
+			foreach ( (array) ( $policy[ $key ] ?? array() ) as $name => $threshold ) {
+				$name = 'confidence_thresholds' === $key ? self::normalize_graph_policy_predicate( (string) $name ) : sanitize_title( (string) $name );
+				if ( '' !== $name && is_numeric( $threshold ) ) {
+					$map[ $name ] = self::normalize_graph_policy_threshold( $threshold );
+				}
+			}
+			if ( ! empty( $map ) ) {
+				$normalized[ $key ] = $map;
+			}
+		}
+
+		// Auto-write without any configured review exception falls back to review.
+		if ( 'auto_with_exceptions' === $mode ) {
+			$has_exceptions = false;
+			foreach ( array( 'risky_predicates', 'default_confidence_threshold', 'confidence_thresholds', 'source_confidence_thresholds' ) as $key ) {
+				$has_exceptions = $has_exceptions || array_key_exists( $key, $normalized );
+			}
+			if ( ! $has_exceptions ) {
+				$normalized['mode'] = 'manual_review';
+			}
+		}
+
 		return $normalized;
+	}
+
+	/**
+	 * Normalize a graph write-policy predicate key the way the write policy reads it.
+	 *
+	 * @param string $predicate Raw predicate.
+	 */
+	private static function normalize_graph_policy_predicate( string $predicate ): string {
+		return sanitize_title( str_replace( '_', '-', trim( $predicate ) ) );
+	}
+
+	/**
+	 * Clamp a graph write-policy confidence threshold to 0-1.
+	 *
+	 * @param mixed $threshold Raw threshold.
+	 */
+	private static function normalize_graph_policy_threshold( $threshold ): float {
+		return max( 0.0, min( 1.0, (float) $threshold ) );
 	}
 
 	/**

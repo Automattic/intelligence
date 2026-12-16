@@ -15,6 +15,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-intelligence-config-values.php';
+
 class Intelligence_Sources {
 
 	/**
@@ -73,14 +75,25 @@ class Intelligence_Sources {
 	/**
 	 * Return all subscription objects from intelligence config.
 	 *
+	 * Records whose provider, type, or target fail validation are omitted so
+	 * stored values never reach rendered agent context unvalidated.
+	 *
 	 * @param string $agent_slug Agent slug. Auto-resolved if empty.
 	 * @return array<int, array{provider: string, type: string, target: string}>
 	 */
 	public static function configured_subscriptions( string $agent_slug = '' ): array {
 		$config        = Intelligence_Config::get( $agent_slug );
-		$subscriptions = $config['subscriptions'] ?? array();
+		$subscriptions = is_array( $config['subscriptions'] ?? null ) ? $config['subscriptions'] : array();
 
-		return ! empty( $subscriptions ) ? array_values( $subscriptions ) : array();
+		$valid = array();
+		foreach ( $subscriptions as $sub ) {
+			$sub = Intelligence_Config_Values::subscription( $sub );
+			if ( null !== $sub ) {
+				$valid[] = $sub;
+			}
+		}
+
+		return $valid;
 	}
 
 	/**
@@ -111,6 +124,20 @@ class Intelligence_Sources {
 	 * @return bool True if added (false if duplicate).
 	 */
 	public static function add_subscription( string $provider, string $type, string $target, string $agent_slug = '' ): bool {
+		$valid = Intelligence_Config_Values::subscription(
+			array(
+				'provider' => $provider,
+				'type'     => $type,
+				'target'   => $target,
+			)
+		);
+		if ( null === $valid ) {
+			return false;
+		}
+		$provider = $valid['provider'];
+		$type     = $valid['type'];
+		$target   = $valid['target'];
+
 		$config        = Intelligence_Config::get( $agent_slug );
 		$subscriptions = $config['subscriptions'] ?? array();
 
@@ -197,6 +224,10 @@ class Intelligence_Sources {
 		$providers  = array();
 
 		foreach ( $provider_slugs as $slug ) {
+			$slug = Intelligence_Config_Values::slug( $slug );
+			if ( '' === $slug ) {
+				continue;
+			}
 			$providers[ $slug ] = array( 'label' => self::label_from_slug( $slug ) );
 		}
 
@@ -211,8 +242,9 @@ class Intelligence_Sources {
 	 */
 	public static function label_for( string $source ): string {
 		$providers = self::all();
+		$fallback  = self::label_from_slug( Intelligence_Config_Values::slug( $source ) );
 
-		return $providers[ $source ]['label'] ?? self::label_from_slug( $source );
+		return Intelligence_Config_Values::display_label( $providers[ $source ]['label'] ?? $fallback, $fallback );
 	}
 
 	/**

@@ -278,9 +278,9 @@ class Intelligence_Context_Client {
 		}
 
 		/**
-		 * Filters the environment variables injected into the bridge
-		 * spawn shell invocation. Values are shell-escaped after the
-		 * filter runs.
+		 * Filters the environment variables handed to the bridge and the
+		 * direct stdio fallback. Values travel through the child process
+		 * environment and are never rendered into a command line.
 		 *
 		 * Callers should add ONLY values that need to reach upstream
 		 * MCP servers via the bridge's `process.env` capture — e.g.
@@ -298,37 +298,29 @@ class Intelligence_Context_Client {
 	}
 
 	/**
-	 * Build the env-var prefix that wraps the bridge spawn shell command.
+	 * Build the validated env map handed to the bridge process.
 	 *
-	 * @since 1.0.0
+	 * The values are passed through the child process environment, never
+	 * rendered into a command line, so they are not visible in process
+	 * listings.
+	 *
+	 * @since 1.1.3
 	 *
 	 * @param string $cache_key Server cache key (e.g. "example", "wporg").
 	 * @param array  $sc        Server config.
-	 * @return string Shell-ready env prefix.
+	 * @return array<string,string> Env var map with POSIX-safe names only.
 	 */
-	public static function build_bridge_spawn_env_prefix( string $cache_key, array $sc ): string {
-		$env = self::build_context_server_env( $cache_key, $sc );
-
-		if ( empty( $env ) ) {
-			return '';
-		}
-
-		$parts = array();
-		foreach ( $env as $key => $value ) {
-			// Drop malformed keys defensively — only POSIX-shell-safe
-			// names go through; anything else is silently skipped so a
-			// misbehaving filter callback can't corrupt the spawn.
-			if ( ! preg_match( '/^[A-Za-z_][A-Za-z0-9_]*$/', $key ) ) {
-				continue;
+	public static function build_bridge_spawn_env( string $cache_key, array $sc ): array {
+		$env = array();
+		foreach ( self::build_context_server_env( $cache_key, $sc ) as $key => $value ) {
+			// Drop malformed keys defensively so a misbehaving filter
+			// callback can't corrupt the spawn.
+			if ( preg_match( '/^[A-Za-z_][A-Za-z0-9_]*$/', (string) $key ) ) {
+				$env[ (string) $key ] = (string) $value;
 			}
-			$parts[] = $key . '=' . escapeshellarg( (string) $value );
 		}
 
-		if ( empty( $parts ) ) {
-			return '';
-		}
-
-		return implode( ' ', $parts ) . ' ';
+		return $env;
 	}
 
 	/**
@@ -362,21 +354,21 @@ class Intelligence_Context_Client {
 
 			self::cli_log( "  Bridge running on port {$bridge['port']}." );
 
-			return new \Intelligence_Tcp_Transport( '127.0.0.1', (int) $bridge['port'], self::transport_timeout( $timeout ) );
+			return new \Intelligence_Tcp_Transport( '127.0.0.1', (int) $bridge['port'], self::transport_timeout( $timeout ), (string) $bridge['authToken'] );
 		}
 
 		// No bridge running — try to auto-start one.
-		$bridge = Intelligence_Context_Bridge_Manager::start_bridge( $sc, $cache_key, self::build_bridge_spawn_env_prefix( $server_key, $sc ), $timeout );
+		$bridge = Intelligence_Context_Bridge_Manager::start_bridge( $sc, $cache_key, self::build_bridge_spawn_env( $server_key, $sc ), $timeout );
 		if ( $bridge ) {
 			require_once __DIR__ . '/class-tcp-transport.php';
-			return new \Intelligence_Tcp_Transport( '127.0.0.1', (int) $bridge['port'], self::transport_timeout( $timeout ) );
+			return new \Intelligence_Tcp_Transport( '127.0.0.1', (int) $bridge['port'], self::transport_timeout( $timeout ), (string) $bridge['authToken'] );
 		}
 
 		// Bridge failed to start — fall back to direct spawn.
 		self::cli_log( '  Bridge unavailable, falling back to direct connection (slower)...' );
 
-		list( $cmd, $cmd_args ) = Intelligence_Context_Bridge_Manager::build_spawn_command( $sc['command'], $sc['args'], $sc['proxy'], self::build_context_server_env( $server_key, $sc ) );
-		$transport              = new Intelligence_Managed_Stdio_Transport( $cmd, $cmd_args );
+		list( $cmd, $cmd_args, $cmd_env ) = Intelligence_Context_Bridge_Manager::build_spawn_command( $sc['command'], $sc['args'], $sc['proxy'], self::build_bridge_spawn_env( $server_key, $sc ) );
+		$transport                        = new Intelligence_Managed_Stdio_Transport( $cmd, $cmd_args, $cmd_env );
 		$transport->set_request_deadline( $deadline );
 		return $transport;
 	}
@@ -1261,6 +1253,30 @@ class Intelligence_Context_Client {
 	}
 
 	/**
+	 * Keep only provider enum values that are bounded slugs.
+	 *
+	 * Provider names are rendered into agent context, so values with spaces,
+	 * punctuation, markup, or excessive length are dropped.
+	 *
+	 * @param array $values Raw provider enum values.
+	 * @return string[]
+	 */
+	private static function valid_provider_names( array $values ): array {
+		$providers = array();
+		foreach ( $values as $value ) {
+			if ( ! is_scalar( $value ) ) {
+				continue;
+			}
+			$value = trim( (string) $value );
+			if ( '' !== $value && strlen( $value ) <= 64 && 1 === preg_match( '/^[A-Za-z0-9][A-Za-z0-9._-]*$/D', $value ) ) {
+				$providers[] = $value;
+			}
+		}
+
+		return array_values( array_unique( $providers ) );
+	}
+
+	/**
 	 * Parse provider discovery and retain bounded schema diagnostics.
 	 *
 	 * @return array{providers:string[],diagnostics:array}
@@ -1306,7 +1322,7 @@ class Intelligence_Context_Client {
 
 			$enum       = $provider_schema['enum'] ?? null;
 			$enum_found = is_array( $enum );
-			$providers  = $enum_found ? array_values( array_unique( array_filter( array_map( 'strval', $enum ) ) ) ) : array();
+			$providers  = $enum_found ? self::valid_provider_names( $enum ) : array();
 			$shape      = $enum_found
 				? 'properties.provider.enum'
 				: ( array_key_exists( 'provider', $props ) ? 'properties.provider' : ( array_key_exists( 'properties', $schema ) ? 'properties' : 'root' ) );
@@ -1559,7 +1575,7 @@ class Intelligence_Context_Client {
 			$recovery = Intelligence_Context_Bridge_Manager::recover_stale_bridge_session(
 				$cache_key,
 				$sc,
-				self::build_bridge_spawn_env_prefix( $server_key, $sc ),
+				self::build_bridge_spawn_env( $server_key, $sc ),
 				self::remaining_connect_timeout( $timeout, $started_at )
 			);
 			if ( ! $recovery['started'] ) {

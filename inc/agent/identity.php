@@ -27,6 +27,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/../class-intelligence-config-values.php';
+
 /**
  * Register identity fields with the central config allow-list.
  *
@@ -165,24 +167,11 @@ add_filter( 'datamachine_scaffold_content', 'intelligence_scaffold_user_filter',
  * @return string USER.md content.
  */
 function intelligence_generate_user_content( string $agent_slug = '' ): string {
-	$config       = Intelligence_Config::get( $agent_slug );
-	$team         = $config['team'] ?? '';
-	$role         = $config['role'] ?? '';
-	$organization = $config['organization'] ?? '';
-
-	$user     = wp_get_current_user();
-	$name     = $user->display_name ? $user->display_name : $user->user_login;
-	$username = $user->user_login;
-
 	$lines   = array();
 	$lines[] = '# User Profile';
 	$lines[] = '';
 	$lines[] = '## About';
-	$lines[] = "- **Name:** {$name}";
-	$lines[] = "- **Username:** {$username}";
-	$lines[] = '- **Organization:** ' . ( $organization ? $organization : '(not set)' );
-	$lines[] = '- **Team:** ' . ( $team ? $team : '(not set)' );
-	$lines[] = '- **Role:** ' . ( $role ? $role : '(not set)' );
+	$lines   = array_merge( $lines, intelligence_user_about_lines( $agent_slug ) );
 	$lines[] = '';
 	$lines[] = '## Preferences';
 	$lines[] = '<!-- Communication style, topics of interest -->';
@@ -191,6 +180,37 @@ function intelligence_generate_user_content( string $agent_slug = '' ): string {
 	$lines[] = '<!-- What are you working toward? -->';
 
 	return implode( "\n", $lines );
+}
+
+/**
+ * Build the USER.md `## About` bullet lines.
+ *
+ * Stored identity labels are re-validated at render time and rendered as
+ * quoted data values.
+ *
+ * @since 1.1.3
+ *
+ * @param string $agent_slug Agent slug for config lookup.
+ * @return string[] Bullet lines.
+ */
+function intelligence_user_about_lines( string $agent_slug = '' ): array {
+	$config = Intelligence_Config::get( $agent_slug );
+	$quoted = static function ( $value ): string {
+		$value = Intelligence_Config_Values::label( $value );
+		return '' !== $value ? '"' . $value . '"' : '(not set)';
+	};
+
+	$user     = wp_get_current_user();
+	$name     = $user->display_name ? $user->display_name : $user->user_login;
+	$username = $user->user_login;
+
+	return array(
+		"- **Name:** {$name}",
+		"- **Username:** {$username}",
+		'- **Organization:** ' . $quoted( $config['organization'] ?? '' ),
+		'- **Team:** ' . $quoted( $config['team'] ?? '' ),
+		'- **Role:** ' . $quoted( $config['role'] ?? '' ),
+	);
 }
 
 /**
@@ -260,21 +280,7 @@ function intelligence_write_user_file( string $agent_slug = '' ): bool {
  * @return string Merged USER.md content.
  */
 function intelligence_merge_user_content( string $existing, string $agent_slug ): string {
-	$config       = Intelligence_Config::get( $agent_slug );
-	$team         = $config['team'] ?? '';
-	$role         = $config['role'] ?? '';
-	$organization = $config['organization'] ?? '';
-
-	$user     = wp_get_current_user();
-	$name     = $user->display_name ? $user->display_name : $user->user_login;
-	$username = $user->user_login;
-
-	$new_about  = "## About\n";
-	$new_about .= "- **Name:** {$name}\n";
-	$new_about .= "- **Username:** {$username}\n";
-	$new_about .= '- **Organization:** ' . ( $organization ? $organization : '(not set)' ) . "\n";
-	$new_about .= '- **Team:** ' . ( $team ? $team : '(not set)' ) . "\n";
-	$new_about .= '- **Role:** ' . ( $role ? $role : '(not set)' );
+	$new_about = "## About\n" . implode( "\n", intelligence_user_about_lines( $agent_slug ) );
 
 	// Find the ## About section and replace it, keeping everything after.
 	if ( preg_match( '/^(.*?)(## About\n.*?)(?=\n## |\z)/ms', $existing, $matches ) ) {

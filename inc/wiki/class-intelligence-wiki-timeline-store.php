@@ -278,7 +278,9 @@ class Intelligence_Wiki_Timeline_Store {
 			'buckets' => array_values( $buckets ),
 			'total'   => array_sum( array_column( $buckets, 'count' ) ),
 		);
-		if ( $omitted > 0 && class_exists( 'Intelligence_Wiki_Public_Read_Policy' ) ) {
+
+		$omitted = class_exists( 'Intelligence_Wiki_Public_Read_Policy' ) ? Intelligence_Wiki_Public_Read_Policy::reportable_omitted( $omitted ) : 0;
+		if ( $omitted > 0 ) {
 			$result['omitted']     = $omitted;
 			$result['diagnostics'] = Intelligence_Wiki_Public_Read_Policy::omission_diagnostics( $omitted );
 		}

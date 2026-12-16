@@ -173,6 +173,10 @@ class Intelligence_Rest_Sources_Controller {
 		$type     = $request->get_param( 'type' );
 		$target   = $request->get_param( 'target' );
 
+		if ( null === Intelligence_Config_Values::subscription( compact( 'provider', 'type', 'target' ) ) ) {
+			return Intelligence_Rest_Response_Helper::error( 'Invalid subscription: provider and type must be slugs, target a plain identifier.', 400 );
+		}
+
 		$added = Intelligence_Sources::add_subscription( $provider, $type, $target );
 
 		if ( ! $added ) {

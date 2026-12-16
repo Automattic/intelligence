@@ -97,6 +97,7 @@ function get_posts( array $args = array() ): array {
 function get_post_meta( int $post_id, string $key, bool $_single = false ) {
 	if ( isset( $GLOBALS['intel_meta_reads'] ) && in_array( $key, array( Intelligence_Wiki_Provenance::META_PROVENANCE, Intelligence_Wiki_Provenance::META_FRESHNESS ), true ) ) {
 		++$GLOBALS['intel_meta_reads'];
+		$GLOBALS['intel_meta_reads_by_key'][ $key ][] = $post_id;
 	}
 
 	return $GLOBALS['intel_meta'][ $post_id ][ $key ] ?? '';
@@ -326,14 +327,20 @@ intel_assert( 'new source' === ( $result['articles'][0]['freshness']['stale_reas
 intel_assert( false !== strpos( (string) ( $result['articles'][0]['snippet'] ?? '' ), 'Store API' ), 'query-aware snippet is returned' );
 
 echo "\n[2b] Retrieval avoids fallback and metadata work once primary results fill the limit\n";
-$GLOBALS['intel_meta_reads'] = 0;
+$GLOBALS['intel_meta_reads']        = 0;
+$GLOBALS['intel_meta_reads_by_key'] = array();
 $primary_full = Intelligence_Wiki_Brain_Retrieve_Ability::execute( array( 'root' => 'acme', 'query' => 'growth challenges', 'limit' => 2, 'include_graph' => false ) );
 intel_assert( true === $primary_full['success'], 'primary-filled retrieval succeeds' );
 intel_assert( 2 === $primary_full['count'], 'primary query fills the requested article limit' );
 intel_assert( 1 === count( $primary_full['diagnostics']['article_queries'] ?? array() ), 'fallback article searches are skipped when primary root results are sufficient' );
 intel_assert( 0 === ( $primary_full['diagnostics']['fallback_query_count'] ?? -1 ), 'fallback query count reflects attempted fallback searches' );
 intel_assert( false === ( $primary_full['diagnostics']['fallback_used'] ?? true ), 'fallback usage remains false when no fallback query runs' );
-intel_assert( 4 === $GLOBALS['intel_meta_reads'], 'provenance and freshness are loaded only for returned articles' );
+// The read decision checks provenance for candidates (and their parents)
+// before they are counted or ranked; hydration (freshness, returned
+// provenance, snippets) still runs only for returned articles.
+$returned_ids  = array_map( 'intval', array_column( $primary_full['articles'], 'id' ) );
+$freshness_ids = $GLOBALS['intel_meta_reads_by_key'][ Intelligence_Wiki_Provenance::META_FRESHNESS ] ?? array();
+intel_assert( 2 === count( $returned_ids ) && $returned_ids === $freshness_ids, 'freshness is loaded only for returned articles' );
 
 echo "\n[3] Retrieval folds in root-scoped graph context\n";
 intel_assert( 'store-api' === ( $result['graph']['entities'][0]['canonical_id'] ?? '' ), 'graph entity search returns canonical entity' );

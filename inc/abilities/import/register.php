@@ -18,6 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/adapters/class-import-adapter-interface.php';
+require_once __DIR__ . '/adapters/class-import-path-guard.php';
 require_once __DIR__ . '/adapters/class-markdown-folder-adapter.php';
 require_once __DIR__ . '/adapters/class-obsidian-adapter.php';
 require_once __DIR__ . '/adapters/class-okf-adapter.php';

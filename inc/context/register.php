@@ -71,6 +71,14 @@ function intelligence_generate_sources_content( string $agent_slug = '' ): strin
  * @return string Formatted entry.
  */
 function intelligence_format_subscription( string $type, string $target ): string {
+	if ( class_exists( 'Intelligence_Config_Values' ) ) {
+		$type   = Intelligence_Config_Values::slug( $type );
+		$target = Intelligence_Config_Values::target( $target );
+		if ( '' === $type || '' === $target ) {
+			return '(invalid subscription)';
+		}
+	}
+
 	$formatters = apply_filters( 'intelligence_subscription_formatters', array(
 		'channel' => fn( string $t ) => "#{$t} (channel)",
 		'user'    => fn( string $t ) => "@{$t} (user)",

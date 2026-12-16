@@ -9,6 +9,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Intelligence_Wiki_Graph_Normalizer' ) ) {
+	require_once __DIR__ . '/class-intelligence-wiki-graph-normalizer.php';
+}
+
 /**
  * Formats raw graph table rows for ability/API output.
  */
@@ -34,6 +38,12 @@ class Intelligence_Wiki_Graph_Row_Formatter {
 			'aliases'      => array_values( $aliases ),
 			'page_id'      => (int) ( $row['page_id'] ?? 0 ),
 		);
+
+		$contributions = isset( $row['contributions'] ) ? json_decode( (string) $row['contributions'], true ) : null;
+		// Per-page label/alias provenance; read policy strips it from projections.
+		$entity['contributions'] = is_array( $contributions )
+			? Intelligence_Wiki_Graph_Normalizer::contributions( $contributions )
+			: Intelligence_Wiki_Graph_Normalizer::legacy_contributions( $entity['page_id'], $entity['label'], $entity['aliases'] );
 
 		if ( $entity['page_id'] > 0 && function_exists( 'get_permalink' ) ) {
 			$entity['page_url'] = get_permalink( $entity['page_id'] );

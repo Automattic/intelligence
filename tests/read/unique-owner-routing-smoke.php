@@ -62,6 +62,7 @@ namespace {
 			return array(
 				array(
 					'name'        => 'build',
+					'annotations' => array( 'readOnlyHint' => true ),
 					'inputSchema' => array( 'properties' => array( 'build_id' => array( 'type' => 'integer' ) ) ),
 				),
 			);

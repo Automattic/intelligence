@@ -43,11 +43,13 @@ class Intelligence_Wiki_Provenance {
 	 * Records are keyed by provider + source_id + section + url. Re-adding the
 	 * same source updates the existing record instead of duplicating it.
 	 *
-	 * @param int   $post_id Wiki post ID.
-	 * @param array $record  Source record.
+	 * @param int   $post_id                    Wiki post ID.
+	 * @param array $record                     Source record.
+	 * @param bool  $keep_restricted_visibility When true, an existing restricted
+	 *                                          source_visibility label is never lowered.
 	 * @return array|WP_Error Normalized record or persistence failure.
 	 */
-	public static function upsert_source( int $post_id, array $record ) {
+	public static function upsert_source( int $post_id, array $record, bool $keep_restricted_visibility = false ) {
 		$normalized = self::normalize_source_record( $record );
 		$key        = self::source_key( $normalized );
 
@@ -56,7 +58,15 @@ class Intelligence_Wiki_Provenance {
 
 		foreach ( $records as $index => $existing ) {
 			if ( self::source_key( $existing ) === $key ) {
-				$records[ $index ] = self::normalize_source_record( array_merge( $existing, $record ) );
+				$merged = self::normalize_source_record( array_merge( $existing, $record ) );
+				if ( $keep_restricted_visibility
+					&& class_exists( 'Intelligence_Access_Provenance' )
+					&& Intelligence_Access_Provenance::is_restricted_visibility( $existing['source_visibility'] ?? '' )
+					&& ! Intelligence_Access_Provenance::is_restricted_visibility( $merged['source_visibility'] ) ) {
+					$merged['source_visibility'] = $existing['source_visibility'];
+					$normalized                  = $merged;
+				}
+				$records[ $index ] = $merged;
 				$updated           = true;
 				break;
 			}

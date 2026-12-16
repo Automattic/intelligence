@@ -246,7 +246,7 @@ namespace {
 						Intelligence_Context_Bridge_Manager::start_bridge(
 							Intelligence_Config::get( 'test' )['context_servers']['test'],
 							$success_cache_key,
-							'',
+							array(),
 							0.0,
 							true
 						);

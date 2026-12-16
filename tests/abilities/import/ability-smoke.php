@@ -289,6 +289,14 @@ add_filter( 'intelligence_wiki_import_adapters', static function ( $adapters ) {
 	return $adapters;
 } );
 
+// Network-facing imports are confined to configured import directories;
+// allow the fixture tree and the system temp dir for this smoke.
+add_filter( 'intelligence_wiki_import_allowed_roots', static function ( $roots ) {
+	$roots[] = dirname( __DIR__, 2 ) . '/fixtures';
+	$roots[] = sys_get_temp_dir();
+	return $roots;
+} );
+
 // =====================================================================
 echo "\n[1] missing source/path → failure\n";
 $r = Intelligence_Wiki_Import_Ability::execute( array() );

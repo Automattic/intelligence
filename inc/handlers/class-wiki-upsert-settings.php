@@ -40,6 +40,19 @@ class WikiUpsertSettings extends SettingsHandler {
 				'description' => __( 'Optional slug-path (e.g. "briefings" or "projects/intelligence") that acts as a mount point for this flow — every article it writes lives under here. AI-supplied parent_path is treated as a sub-path RELATIVE to this mount (joined, not replaced). Leave empty to let the AI place articles anywhere in the wiki (free-range mode).', 'intelligence' ),
 				'required'    => false,
 			),
+			'source_visibility' => array(
+				'type'        => 'select',
+				'label'       => __( 'Source visibility', 'intelligence' ),
+				'description' => __( 'Visibility of the material this flow ingests. Pages it writes are labeled with this value; restricted pages are hidden from public wiki readers. When left unset (or the fetch step does not report one), pages are treated as source-restricted.', 'intelligence' ),
+				'options'     => array(
+					''                  => __( 'Not set (source-restricted)', 'intelligence' ),
+					'public'            => __( 'Public', 'intelligence' ),
+					'private-site'      => __( 'Private site', 'intelligence' ),
+					'internal'          => __( 'Internal', 'intelligence' ),
+					'source-restricted' => __( 'Source-restricted', 'intelligence' ),
+				),
+				'required'    => false,
+			),
 		);
 	}
 
@@ -59,8 +72,14 @@ class WikiUpsertSettings extends SettingsHandler {
 		$parent_path = trim( $parent_path, '/' );
 		$parent_path = sanitize_text_field( $parent_path );
 
+		$visibility = isset( $raw_settings['source_visibility'] ) ? sanitize_key( (string) $raw_settings['source_visibility'] ) : '';
+		if ( ! in_array( $visibility, array( 'public', 'private-site', 'internal', 'source-restricted' ), true ) ) {
+			$visibility = '';
+		}
+
 		return array(
 			'fixed_parent_path' => $parent_path,
+			'source_visibility' => $visibility,
 		);
 	}
 

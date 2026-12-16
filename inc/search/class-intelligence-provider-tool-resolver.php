@@ -137,6 +137,247 @@ final class Intelligence_Provider_Tool_Resolver {
 	);
 
 	/**
+	 * Name tokens that positively identify a read-only tool.
+	 *
+	 * @var string[]
+	 */
+	private const READ_VERBS = array(
+		'get',
+		'fetch',
+		'read',
+		'search',
+		'list',
+		'lookup',
+		'find',
+		'query',
+		'retrieve',
+		'show',
+		'view',
+		'describe',
+	);
+
+	/**
+	 * Name tokens that mark a tool as state-changing anywhere in its name.
+	 *
+	 * @var string[]
+	 */
+	private const MUTATING_VERBS = array(
+		'create',
+		'update',
+		'delete',
+		'remove',
+		'send',
+		'write',
+		'edit',
+		'modify',
+		'insert',
+		'upsert',
+		'publish',
+		'unpublish',
+		'destroy',
+		'purge',
+		'upload',
+		'invite',
+		'approve',
+		'revoke',
+		'grant',
+		'execute',
+		'deploy',
+		'submit',
+		'restart',
+		'unarchive',
+		'save',
+		'replace',
+		'import',
+	);
+
+	/**
+	 * Tokens that are state-changing verbs when they lead a tool name but
+	 * common nouns elsewhere (`post_message` vs `get-post`).
+	 *
+	 * @var string[]
+	 */
+	private const LEADING_MUTATING_VERBS = array(
+		'post',
+		'add',
+		'set',
+		'put',
+		'patch',
+		'close',
+		'reopen',
+		'merge',
+		'move',
+		'rename',
+		'assign',
+		'unassign',
+		'archive',
+		'cancel',
+		'trigger',
+		'run',
+		'start',
+		'stop',
+		'mark',
+		'transition',
+		'comment',
+		'reply',
+		'react',
+		'pin',
+		'unpin',
+		'star',
+		'unstar',
+		'tag',
+		'label',
+		'resolve',
+		'enable',
+		'disable',
+		'kill',
+		'reset',
+		'link',
+		'unlink',
+		'subscribe',
+		'unsubscribe',
+		'follow',
+		'unfollow',
+		'note',
+		'notify',
+		'schedule',
+		'book',
+		'approve',
+		'reject',
+		'block',
+		'unblock',
+		'ban',
+		'mute',
+		'clear',
+		'sync',
+		'invoke',
+		'call',
+	);
+
+	/**
+	 * Whether a provider tool is positively identified as read-only.
+	 *
+	 * Read and search lanes only auto-select read-only tools. A tool qualifies
+	 * when its MCP annotations declare `readOnlyHint: true`, or when its name
+	 * carries a read verb and no state-changing verb. An explicit
+	 * `readOnlyHint: false` or `destructiveHint: true` always disqualifies it.
+	 * Operators can allowlist or deny specific tools through the
+	 * `intelligence_provider_tool_is_read_only` filter.
+	 *
+	 * @since 1.1.3
+	 *
+	 * @param array $tool Tool definition.
+	 * @return bool
+	 */
+	public static function is_read_only_tool( array $tool ): bool {
+		$name        = (string) ( $tool['name'] ?? '' );
+		$annotations = is_array( $tool['annotations'] ?? null ) ? $tool['annotations'] : array();
+		foreach ( array( 'readOnlyHint', 'destructiveHint' ) as $hint ) {
+			if ( ! array_key_exists( $hint, $annotations ) && array_key_exists( $hint, $tool ) ) {
+				$annotations[ $hint ] = $tool[ $hint ];
+			}
+		}
+
+		$read_only_hint   = array_key_exists( 'readOnlyHint', $annotations ) ? self::bool_hint( $annotations['readOnlyHint'] ) : null;
+		$destructive_hint = array_key_exists( 'destructiveHint', $annotations ) ? self::bool_hint( $annotations['destructiveHint'] ) : null;
+
+		if ( false === $read_only_hint || ( true === $destructive_hint && true !== $read_only_hint ) ) {
+			$read_only = false;
+		} elseif ( true === $read_only_hint ) {
+			$read_only = true;
+		} else {
+			$read_only = self::name_is_read_only( $name, (string) ( $tool['description'] ?? '' ) );
+		}
+
+		if ( function_exists( 'apply_filters' ) ) {
+			/**
+			 * Filter whether a provider tool may be auto-selected by read/search lanes.
+			 *
+			 * @since 1.1.3
+			 *
+			 * @param bool  $read_only Whether the tool is treated as read-only.
+			 * @param array $tool      Tool definition.
+			 */
+			$read_only = (bool) apply_filters( 'intelligence_provider_tool_is_read_only', $read_only, $tool );
+		}
+
+		return $read_only;
+	}
+
+	/**
+	 * Name-based read-only check: requires a read verb, rejects mutating verbs.
+	 *
+	 * A noun-only name (no read or mutating verb, e.g. `blog-sites`) qualifies
+	 * only when the description opens with a read verb and its opening clause
+	 * carries no mutating verb.
+	 *
+	 * @param string $name        Tool name.
+	 * @param string $description Tool description.
+	 * @return bool
+	 */
+	private static function name_is_read_only( string $name, string $description = '' ): bool {
+		$tokens = self::name_tokens( $name );
+		if ( empty( $tokens ) ) {
+			return false;
+		}
+
+		if ( in_array( $tokens[0], self::LEADING_MUTATING_VERBS, true ) || array_intersect( $tokens, self::MUTATING_VERBS ) ) {
+			return false;
+		}
+
+		if ( array_intersect( $tokens, self::READ_VERBS ) ) {
+			return true;
+		}
+
+		$desc_tokens = self::name_tokens( substr( $description, 0, 80 ) );
+		if ( empty( $desc_tokens ) ) {
+			return false;
+		}
+		if ( array_intersect( $desc_tokens, self::MUTATING_VERBS ) ) {
+			return false;
+		}
+
+		return in_array( $desc_tokens[0], array_merge( self::READ_VERBS, array( 'filter', 'look', 'return', 'returns', 'gets', 'fetches', 'reads', 'searches', 'lists', 'retrieves', 'shows', 'finds' ) ), true );
+	}
+
+	/**
+	 * Split a tool name into lowercase word tokens (snake, kebab, camel, dotted).
+	 *
+	 * @param string $name Tool name.
+	 * @return string[]
+	 */
+	private static function name_tokens( string $name ): array {
+		$name  = (string) preg_replace( '/([a-z0-9])([A-Z])/', '$1 $2', $name );
+		$parts = preg_split( '/[^A-Za-z0-9]+/', strtolower( $name ) );
+		return array_values( array_filter( is_array( $parts ) ? $parts : array(), static fn( $part ) => '' !== $part ) );
+	}
+
+	/**
+	 * Normalize an annotation hint value.
+	 *
+	 * @param mixed $value Hint value.
+	 * @return bool|null
+	 */
+	private static function bool_hint( $value ): ?bool {
+		if ( is_bool( $value ) ) {
+			return $value;
+		}
+		if ( is_string( $value ) ) {
+			$lc = strtolower( trim( $value ) );
+			if ( in_array( $lc, array( 'true', '1', 'yes' ), true ) ) {
+				return true;
+			}
+			if ( in_array( $lc, array( 'false', '0', 'no' ), true ) ) {
+				return false;
+			}
+		}
+		if ( is_int( $value ) ) {
+			return 1 === $value;
+		}
+		return null;
+	}
+
+	/**
 	 * Score + pick the best tool(s) in a loaded provider's tool list for
 	 * the given intent.
 	 *
@@ -158,9 +399,11 @@ final class Intelligence_Provider_Tool_Resolver {
 		unset( $context ); // Reserved for fetch intents.
 
 		// Filter out the 'error' key if present (load_provider returns errors that way).
+		// Only tools positively identified as read-only are eligible: these
+		// lanes run on behalf of read-capable callers with stored credentials.
 		$candidates = array();
 		foreach ( $tools as $tool ) {
-			if ( is_array( $tool ) && ! empty( $tool['name'] ) ) {
+			if ( is_array( $tool ) && ! empty( $tool['name'] ) && self::is_read_only_tool( $tool ) ) {
 				$candidates[] = $tool;
 			}
 		}
@@ -482,9 +725,10 @@ final class Intelligence_Provider_Tool_Resolver {
 			$props = array();
 		}
 
-		$id    = (string) ( $input['id'] ?? '' );
-		$url   = (string) ( $input['url'] ?? '' );
-		$extra = is_array( $input['extra'] ?? null ) ? $input['extra'] : array();
+		$id     = (string) ( $input['id'] ?? '' );
+		$url    = (string) ( $input['url'] ?? '' );
+		$extra  = is_array( $input['extra'] ?? null ) ? $input['extra'] : array();
+		$pinned = is_array( $input['pinned'] ?? null ) ? $input['pinned'] : array();
 
 		$params = array();
 
@@ -540,15 +784,39 @@ final class Intelligence_Provider_Tool_Resolver {
 			}
 		}
 
+		// Resolver-pinned params (declared by URL resolvers) apply next and
+		// may set any declared prop, including the identifier.
+		$protected = array();
+		foreach ( array_keys( $params ) as $param_key ) {
+			$protected[ strtolower( (string) $param_key ) ] = true;
+		}
+		foreach ( $pinned as $pinned_key => $pinned_val ) {
+			if ( ! is_string( $pinned_key ) || null === $pinned_val ) {
+				continue;
+			}
+			$pinned_lc = strtolower( $pinned_key );
+			foreach ( $props as $prop_key => $_def ) {
+				if ( is_string( $prop_key ) && strtolower( $prop_key ) === $pinned_lc ) {
+					$params[ $prop_key ] = $pinned_val;
+					break;
+				}
+			}
+			$protected[ $pinned_lc ] = true;
+		}
+
 		// Passthrough caller extras when the tool declares a matching prop.
 		// Lets callers pass hints like `depth`, `comments`, `thread` without
-		// the resolver knowing about them.
+		// the resolver knowing about them. Extras never replace the
+		// identifier/URL param or a resolver-pinned param.
 		if ( ! empty( $extra ) ) {
 			foreach ( $extra as $extra_key => $extra_val ) {
 				if ( ! is_string( $extra_key ) || null === $extra_val ) {
 					continue;
 				}
 				$extra_lc = strtolower( $extra_key );
+				if ( isset( $protected[ $extra_lc ] ) ) {
+					continue;
+				}
 				foreach ( $props as $prop_key => $_def ) {
 					if ( is_string( $prop_key ) && strtolower( $prop_key ) === $extra_lc ) {
 						$params[ $prop_key ] = $extra_val;

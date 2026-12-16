@@ -233,7 +233,8 @@ class Intelligence_Wiki_Observe_Ability extends Intelligence_Wiki_Ability_Base {
 			);
 		}
 
-		$parent_id = Intelligence_Wiki_Helpers::resolve_or_create_observation_parent( $observed_on );
+		$post_status = Intelligence_Wiki_Helpers::resolve_create_status( $input );
+		$parent_id   = Intelligence_Wiki_Helpers::resolve_or_create_observation_parent( $observed_on, $post_status );
 		if ( is_wp_error( $parent_id ) ) {
 			return array(
 				'success' => false,
@@ -256,7 +257,7 @@ class Intelligence_Wiki_Observe_Ability extends Intelligence_Wiki_Ability_Base {
 			'post_name'      => $slug,
 			'post_content'   => $content,
 			'post_parent'    => $parent_id,
-			'post_status'    => Intelligence_Wiki_Helpers::resolve_create_status( $input ),
+			'post_status'    => $post_status,
 			'post_date_gmt'  => $observed_on . ' 12:00:00',
 			'post_date'      => get_date_from_gmt( $observed_on . ' 12:00:00' ),
 			'comment_status' => 'closed',

@@ -180,7 +180,7 @@ class Intelligence_Wiki_Update_Ability extends Intelligence_Wiki_Ability_Base {
 			if ( '' === $parent_ref || '0' === $parent_ref ) {
 				$post_data['post_parent'] = 0;
 			} else {
-				$parent_id = Intelligence_Wiki_Helpers::resolve_write_parent( $parent_ref );
+				$parent_id = Intelligence_Wiki_Helpers::resolve_write_parent( $parent_ref, null !== $status ? $status : (string) $post->post_status );
 				if ( is_wp_error( $parent_id ) ) {
 					return array(
 						'success' => false,
