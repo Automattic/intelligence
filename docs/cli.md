@@ -88,7 +88,7 @@ wp intelligence patterns "flaky test" --in=github --since=30d --format=json   # 
 If WordPress cannot bootstrap, check what is broken without loading WordPress:
 
 ```bash
-php wp-content/plugins/intelligence/bin/retrieval-availability.php --wordpress-path=/path/to/wordpress --format=json
+php wp-content/plugins/intelligence/bin/retrieval-availability --wordpress-path=/path/to/wordpress --format=json
 ```
 
 Pass `--wp-command='studio wp'` when your WP-CLI command is not `wp --path=<path>`. The script reports bootstrap and database-config file status only; it does not contact providers.

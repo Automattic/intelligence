@@ -53,9 +53,13 @@
  * send `{"intelligence_bridge_auth":"<token>"}` as its first line; any other
  * client is disconnected before an upstream server is attached.
  *
- * Upstream env: values in INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON (base64 JSON
- * object) are removed from the bridge's own environment and passed only to
- * the upstream MCP servers, not to helper processes such as npx resolution.
+ * Upstream env: with --child-env-stdin the bridge reads one JSON line from
+ * stdin at startup, `{"env":{NAME:value},"proxy":{"HTTPS_PROXY":url}}`, and
+ * then stops reading stdin. Credentials therefore never appear in the
+ * bridge's argv or its own environment. `env` values are set only in each
+ * upstream MCP server's spawn environment, not in helper processes such as
+ * npx resolution; `proxy` values reach both.
+ *   --child-env-stdin       Read the startup payload described above.
  *   --https-proxy=URL       Forwarded to the spawned MCP server.
  *   --http-proxy=URL        Forwarded to the spawned MCP server.
  *
@@ -76,7 +80,7 @@
 import { spawn } from 'child_process';
 import { randomBytes, timingSafeEqual } from 'crypto';
 import net from 'net';
-import { writeFileSync, readFileSync, unlinkSync, existsSync, mkdirSync, chmodSync, statSync, renameSync } from 'fs';
+import { writeFileSync, readFileSync, readSync, unlinkSync, existsSync, mkdirSync, chmodSync, statSync, renameSync } from 'fs';
 import { basename, delimiter, dirname, join } from 'path';
 
 const args = Object.fromEntries(
@@ -172,26 +176,55 @@ function prependPathSegment(pathValue, segment) {
 	return [segment, ...parts.filter(part => part !== segment)].join(delimiter);
 }
 
-function decodeChildEnv(encoded) {
-	const env = {};
-	if (!encoded) return env;
+const STARTUP_PAYLOAD_MAX_BYTES = 256 * 1024;
 
-	let decoded;
+/**
+ * Read the startup payload line from stdin, synchronously and before any
+ * other work. The manager writes it and closes the pipe, so EOF always
+ * follows; a missing or malformed payload yields an empty object.
+ */
+function readStartupPayload() {
+	const chunks = [];
+	let total = 0;
+	const buffer = Buffer.alloc(16 * 1024);
+	for (;;) {
+		let read;
+		try {
+			read = readSync(0, buffer, 0, buffer.length, null);
+		} catch (error) {
+			if (error.code === 'EAGAIN') {
+				Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+				continue;
+			}
+			if (error.code === 'EOF') break;
+			console.error(`Ignoring unreadable startup payload: ${error.code || error.message}`);
+			return {};
+		}
+		if (read === 0) break;
+		chunks.push(Buffer.from(buffer.subarray(0, read)));
+		total += read;
+		if (buffer.subarray(0, read).includes(0x0a) || total > STARTUP_PAYLOAD_MAX_BYTES) break;
+	}
+	const line = Buffer.concat(chunks).toString('utf8').split('\n')[0];
+	if (line.trim() === '') return {};
 	try {
-		decoded = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+		const decoded = JSON.parse(line);
+		if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) return decoded;
 	} catch (error) {
-		console.error(`Ignoring invalid INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON: ${error.message}`);
-		return env;
+		console.error(`Ignoring invalid startup payload: ${error.message}`);
+		return {};
 	}
+	console.error('Ignoring invalid startup payload: expected object');
+	return {};
+}
 
-	if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
-		console.error('Ignoring invalid INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON: expected object');
-		return env;
-	}
-
-	for (const [key, value] of Object.entries(decoded)) {
+/** Keep POSIX-safe names with scalar values, stringified. */
+function filterEnvMap(map) {
+	const env = {};
+	if (!map || typeof map !== 'object' || Array.isArray(map)) return env;
+	for (const [key, value] of Object.entries(map)) {
 		if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
-		if (value === null || value === undefined) continue;
+		if (value === null || value === undefined || typeof value === 'object') continue;
 		env[key] = String(value);
 	}
 	return env;
@@ -206,12 +239,19 @@ function decodeChildEnv(encoded) {
 // lacks that binary's directory. Prepending dirname(process.execPath) lets
 // sibling tools installed with Node (npx, npm, pnpm, etc.) resolve when server
 // config uses bare commands like `npx`.
-const upstreamEnv = decodeChildEnv(process.env.INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON);
-delete process.env.INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON;
+const startupPayload = Object.prototype.hasOwnProperty.call(args, 'child-env-stdin') ? readStartupPayload() : {};
+const upstreamEnv = filterEnvMap(startupPayload.env);
+const proxyEnv = filterEnvMap(startupPayload.proxy);
 const baseEnv = { ...process.env };
+// A legacy encoded child-env channel is never honoured or forwarded.
+delete baseEnv.INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON;
 baseEnv.PATH = prependPathSegment(baseEnv.PATH, dirname(process.execPath));
 if (args['https-proxy']) baseEnv.HTTPS_PROXY = args['https-proxy'];
 if (args['http-proxy']) baseEnv.HTTP_PROXY = args['http-proxy'];
+for (const key of ['HTTPS_PROXY', 'HTTP_PROXY']) {
+	if (proxyEnv[key]) baseEnv[key] = proxyEnv[key];
+}
+// Set only in each upstream's spawn options, never in process.env.
 const childEnv = { ...baseEnv, ...upstreamEnv };
 
 // JSON-RPC 2.0 server-error range is -32000 to -32099. -32000 is the

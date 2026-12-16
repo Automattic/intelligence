@@ -198,24 +198,22 @@ class Intelligence_Context_Bridge_Manager {
 				'--server-key=' . escapeshellarg( $cache_key ),
 				'--state-dir=' . escapeshellarg( $bridge_dir ),
 				'--instance-token=' . escapeshellarg( bin2hex( random_bytes( 16 ) ) ),
+				'--child-env-stdin',
 			);
-
-			if ( ! empty( $sc['proxy']['HTTPS_PROXY'] ) ) {
-				$args[] = '--https-proxy=' . escapeshellarg( $sc['proxy']['HTTPS_PROXY'] );
-			}
-			if ( ! empty( $sc['proxy']['HTTP_PROXY'] ) ) {
-				$args[] = '--http-proxy=' . escapeshellarg( $sc['proxy']['HTTP_PROXY'] );
-			}
 
 			$startup_log = "{$bridge_dir}/mcp-bridge-{$cache_key}.startup.log";
 
-			// Credentials travel only in the child environment, never in argv.
+			// Credentials and proxy URLs travel only in the stdin startup
+			// payload, never in argv or the bridge's own environment. The
+			// backgrounded bridge would otherwise get /dev/null as stdin, so
+			// fd 3 carries the pipe across the `&`.
 			// umask 077 keeps the startup log and bridge state owner-only.
 			self::spawn_detached(
-				'umask 077; nohup ' . self::without_inherited_descriptors( 'node ' . implode( ' ', $args ) )
+				'umask 077; exec 3<&0; nohup ' . self::without_inherited_descriptors( 'node ' . implode( ' ', $args ) )
 				. ' > /dev/null 2> ' . escapeshellarg( $startup_log )
-				. ' &',
-				self::bridge_process_env( $env )
+				. ' 0<&3 3<&- &',
+				self::bridge_process_env(),
+				self::bridge_startup_payload( $env, (array) ( $sc['proxy'] ?? array() ) )
 			);
 
 			while ( $waited < $max_wait ) {
@@ -636,22 +634,35 @@ class Intelligence_Context_Bridge_Manager {
 	/**
 	 * Build the bridge process environment.
 	 *
-	 * Upstream-only values ride in the bridge's child-env channel, which the
-	 * bridge removes from its own environment and hands only to the upstream
-	 * MCP servers it spawns.
+	 * The bridge inherits this process's environment without any
+	 * upstream-only values; those travel in the stdin startup payload.
 	 *
-	 * @param array $env Env vars for the upstream servers.
 	 * @return array<string,string> Complete proc_open environment.
 	 */
-	private static function bridge_process_env( array $env ): array {
+	private static function bridge_process_env(): array {
 		$process_env = self::inherited_env();
 		unset( $process_env['INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON'] );
 
+		return $process_env;
+	}
+
+	/**
+	 * Build the one-line JSON startup payload the bridge reads from stdin.
+	 *
+	 * `env` holds upstream-only values (credentials) that the bridge sets
+	 * only in each upstream MCP server's spawn environment. `proxy` holds
+	 * the configured proxy URLs, which may embed credentials too.
+	 *
+	 * @param array $env   Env vars for the upstream servers.
+	 * @param array $proxy Proxy env vars from config.
+	 * @return string JSON line terminated by a newline.
+	 */
+	private static function bridge_startup_payload( array $env, array $proxy ): string {
 		// A filter may already supply an encoded child env; merge it rather
 		// than nesting one encoding inside another.
 		$encoded = (string) ( $env['INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON'] ?? '' );
 		unset( $env['INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON'] );
-		$decoded = '' !== $encoded ? json_decode( (string) base64_decode( $encoded, true ), true ) : null; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Transport encoding for the bridge child-env channel.
+		$decoded = '' !== $encoded ? json_decode( (string) base64_decode( $encoded, true ), true ) : null; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decodes a filter-supplied legacy child-env value.
 		if ( is_array( $decoded ) ) {
 			$env = array_merge( $env, $decoded );
 		}
@@ -662,11 +673,21 @@ class Intelligence_Context_Bridge_Manager {
 				$upstream_env[ $key ] = (string) $value;
 			}
 		}
-		if ( ! empty( $upstream_env ) ) {
-			$process_env['INTELLIGENCE_BRIDGE_CHILD_ENV_B64_JSON'] = base64_encode( (string) json_encode( $upstream_env ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Transport encoding for the bridge child-env channel; this class also runs before WordPress loads.
+
+		$proxy_env = array();
+		foreach ( array( 'HTTPS_PROXY', 'HTTP_PROXY' ) as $key ) {
+			if ( ! empty( $proxy[ $key ] ) && is_scalar( $proxy[ $key ] ) ) {
+				$proxy_env[ $key ] = (string) $proxy[ $key ];
+			}
 		}
 
-		return $process_env;
+		return (string) json_encode( // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- This class also runs before WordPress loads.
+			array(
+				'env'   => (object) $upstream_env,
+				'proxy' => (object) $proxy_env,
+			),
+			JSON_UNESCAPED_SLASHES
+		) . "\n";
 	}
 
 	/**
@@ -681,22 +702,29 @@ class Intelligence_Context_Bridge_Manager {
 	/**
 	 * Run a backgrounding shell command with an explicit environment.
 	 *
-	 * The shell exits once the bridge is backgrounded; the environment never
-	 * appears in any process's argv.
+	 * The shell exits once the bridge is backgrounded. The startup payload is
+	 * written to the bridge's stdin pipe and the pipe closed, so it never
+	 * appears in any process's argv or environment.
 	 *
 	 * @param string $shell_command Shell command ending in `&`.
 	 * @param array  $env           Complete proc_open environment.
+	 * @param string $stdin         Startup payload for the bridge's stdin.
 	 */
-	private static function spawn_detached( string $shell_command, array $env ): void {
+	private static function spawn_detached( string $shell_command, array $env, string $stdin ): void {
 		$descriptors = array(
-			0 => array( 'file', '/dev/null', 'r' ),
+			0 => array( 'pipe', 'r' ),
 			1 => array( 'file', '/dev/null', 'w' ),
 			2 => array( 'file', '/dev/null', 'w' ),
 		);
-		$process     = proc_open( $shell_command, $descriptors, $pipes, null, $env ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Passes credentials through the child environment instead of argv.
-		if ( is_resource( $process ) ) {
-			proc_close( $process ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_close -- Reaps the short-lived backgrounding shell.
+		$process     = proc_open( $shell_command, $descriptors, $pipes, null, $env ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Delivers credentials on stdin instead of argv or environment.
+		if ( ! is_resource( $process ) ) {
+			return;
 		}
+		// The payload fits in a pipe buffer; a bridge that dies before
+		// reading it closes the pipe and the write fails instead of blocking.
+		@fwrite( $pipes[0], $stdin ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Process pipe, not a filesystem write.
+		fclose( $pipes[0] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Process pipe; EOF ends the bridge's payload read.
+		proc_close( $process ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_close -- Reaps the short-lived backgrounding shell.
 	}
 
 	/**
