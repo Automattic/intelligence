@@ -263,6 +263,25 @@ class WikiUpsertHandler extends UpsertHandler {
 			if ( '' !== $id_error ) {
 				return $this->errorResponse( $id_error, array( 'title' => $title ) );
 			}
+
+			// The same rule applies to whatever existing article the write
+			// resolves to by path slug, title + parent_path, provenance, or
+			// generated identity: the ability rejects updates to pages this
+			// flow did not write. An operator-configured fixed slug is a
+			// deliberate target and stays exempt.
+			$flow_id = self::flow_id_from_job( max( 0, (int) ( $parameters['job_id'] ?? 0 ) ) );
+			/**
+			 * Filters whether an unmounted wiki_upsert flow is limited to
+			 * updating articles it wrote itself.
+			 *
+			 * @param bool  $restrict       Default true.
+			 * @param int   $flow_id        Flow running the write (0 when unknown).
+			 * @param array $handler_config Handler configuration.
+			 */
+			$restrict = (bool) apply_filters( 'intelligence_wiki_upsert_unmounted_owned_updates_only', true, $flow_id, $handler_config );
+			if ( $restrict && empty( $handler_config['fixed_slug'] ) ) {
+				$input['owner_flow_id'] = $flow_id;
+			}
 		}
 
 		// Status comes only from the operator-owned step config. Without it,

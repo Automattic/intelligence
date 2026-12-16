@@ -10,8 +10,6 @@
  *     flow wrote, however the target is named (path slug, title +
  *     parent_path); new articles, mounted flows, fixed slugs, and the
  *     opt-out filter keep working;
- *   - wiki write tools carry the write classification used by pipeline
- *     opt-in and autonomous-principal tool filters; read tools do not;
  *   - ability entry points reduce titles to plain text.
  *
  *   php tests/wiki/write-target-authorization-smoke.php
@@ -136,7 +134,106 @@ namespace {
 	wpw_assert( ! empty( $r['success'] ) && 'Maintenance body.' === $GLOBALS['__posts'][ $ids['policy'] ]->post_content, 'internal callers are authorized at their own entry point' );
 
 	// -----------------------------------------------------------------
-	echo "\n[2] ability entry points reduce titles to plain text\n";
+	echo "\n[2] unmounted pipeline flows only update articles they wrote\n";
+	$ids    = wta_seed();
+	$before = $GLOBALS['__posts'][ $ids['policy'] ]->post_content;
+	$r      = wpw_handler_run(
+		array(
+			'title'   => 'Security Policy',
+			'content' => 'Overwritten body.',
+			'slug'    => 'handbook/security-policy',
+			'job_id'  => 55,
+		),
+		array()
+	);
+	wpw_assert( empty( $r['success'] ), 'path slug to a page this flow did not write is rejected' );
+	wpw_assert( 7 === ( wpw_last_ability_input()['owner_flow_id'] ?? null ), 'handler passes the running flow as owner_flow_id' );
+	wpw_assert( $before === $GLOBALS['__posts'][ $ids['policy'] ]->post_content, 'curated page unchanged' );
+
+	$before = $GLOBALS['__posts'][ $ids['plan'] ]->post_content;
+	$r      = wpw_handler_run(
+		array(
+			'title'       => 'Layoff Plan',
+			'content'     => 'Overwritten body.',
+			'parent_path' => 'hr',
+			'job_id'      => 55,
+		),
+		array()
+	);
+	wpw_assert( empty( $r['success'] ), 'title + parent_path match on a page this flow did not write is rejected' );
+	wpw_assert( $before === $GLOBALS['__posts'][ $ids['plan'] ]->post_content && 'private' === $GLOBALS['__posts'][ $ids['plan'] ]->post_status, 'private page unchanged' );
+
+	$r = wpw_handler_run(
+		array(
+			'title'   => 'Flow Digest',
+			'content' => 'Fresh digest.',
+			'slug'    => 'team-notes/flow-digest',
+			'job_id'  => 55,
+		),
+		array()
+	);
+	wpw_assert( ! empty( $r['success'] ) && 'Fresh digest.' === $GLOBALS['__posts'][ $ids['owned'] ]->post_content, 'page this flow wrote is still updated' );
+
+	$r = wpw_handler_run(
+		array(
+			'title'       => 'New Finding',
+			'content'     => 'New body.',
+			'parent_path' => 'team-notes',
+			'job_id'      => 55,
+		),
+		array()
+	);
+	wpw_assert( ! empty( $r['success'] ) && wpw_find_path( 'team-notes/new-finding' ) > 0, 'new articles are still created' );
+
+	$r = wpw_handler_run(
+		array(
+			'title'   => 'Security Policy',
+			'content' => 'Body for a job without a flow.',
+			'slug'    => 'handbook/security-policy',
+			'job_id'  => 999,
+		),
+		array()
+	);
+	wpw_assert( empty( $r['success'] ), 'unknown flow may update no existing article' );
+
+	$r = wpw_handler_run(
+		array(
+			'title'   => 'Security Policy',
+			'content' => 'Operator target body.',
+			'job_id'  => 55,
+		),
+		array( 'fixed_slug' => 'handbook/security-policy' )
+	);
+	wpw_assert( ! empty( $r['success'] ) && 'Operator target body.' === $GLOBALS['__posts'][ $ids['policy'] ]->post_content, 'operator-configured fixed slug stays exempt' );
+
+	$ids = wta_seed();
+	$r   = wpw_handler_run(
+		array(
+			'title'       => 'Flow Digest',
+			'content'     => 'Mounted digest.',
+			'parent_path' => '',
+			'slug'        => 'team-notes/flow-digest',
+			'job_id'      => 55,
+		),
+		array( 'fixed_parent_path' => 'team-notes' )
+	);
+	wpw_assert( ! array_key_exists( 'owner_flow_id', wpw_last_ability_input() ), 'mounted flows rely on their mount instead' );
+
+	add_filter( 'intelligence_wiki_upsert_unmounted_owned_updates_only', static fn(): bool => false );
+	$r = wpw_handler_run(
+		array(
+			'title'   => 'Security Policy',
+			'content' => 'Filtered body.',
+			'slug'    => 'handbook/security-policy',
+			'job_id'  => 55,
+		),
+		array()
+	);
+	wpw_assert( ! empty( $r['success'] ) && 'Filtered body.' === $GLOBALS['__posts'][ $ids['policy'] ]->post_content, 'operators can lift the restriction with a filter' );
+	unset( $GLOBALS['__filters']['intelligence_wiki_upsert_unmounted_owned_updates_only'] );
+
+	// -----------------------------------------------------------------
+	echo "\n[3] ability entry points reduce titles to plain text\n";
 	wta_seed();
 	$r = Intelligence_Wiki_Create_Ability::execute(
 		array(
