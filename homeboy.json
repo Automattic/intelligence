@@ -5,6 +5,14 @@
     "wordpress": {
       "settings": {
         "bench_warmup_iterations": 1,
+        "package_excludes": [
+          "/CHANGELOG.md",
+          "/composer.json",
+          "/docs/",
+          "/homeboy.json",
+          "/phpstan.neon.dist",
+          "/scripts/"
+        ],
         "validation_dependencies": [
           {
             "type": "github",
