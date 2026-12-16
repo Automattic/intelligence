@@ -107,7 +107,10 @@ foreach ( array( 'run-docs-agent-manual', 'run-docs-agent-release' ) as $job ) {
 	docs_agent_contract_assert( ! str_contains( $call['inputs']['verification_commands'], 'docs-agent-native-workflow-contract.php' ), "{$job} must not send the producer contract command as live verification." );
 }
 
-docs_agent_contract_assert( 1 === preg_match( '/^permissions:\n  contents: write\n  pull-requests: write\n  issues: write$/m', $consumer_workflow ), 'Caller permissions must permit github.token publication.' );
+docs_agent_contract_assert( 1 === preg_match( '/^permissions:\n  contents: read$/m', $consumer_workflow ), 'Workflow default permissions must be read-only.' );
+foreach ( array( 'run-docs-agent-manual', 'run-docs-agent-release' ) as $job ) {
+	docs_agent_contract_assert( 1 === preg_match( '/^    permissions:\n      contents: write\n      pull-requests: write\n      issues: write$/m', docs_agent_contract_workflow_call( $consumer_workflow, $job )['body'] ), "{$job} permissions must permit github.token publication." );
+}
 docs_agent_contract_assert( str_contains( $consumer_workflow, 'SUCCESS_REQUIRES_PR: ${{ needs.run-docs-agent-manual.outputs.success_requires_pr }}' ), 'Manual publication report must consume the producer publication requirement.' );
 docs_agent_contract_assert( str_contains( $consumer_workflow, 'PROJECTED_OUTPUTS: ${{ needs.run-docs-agent-manual.outputs.projected_outputs_json }}' ), 'Manual publication report must consume the producer publication output.' );
 docs_agent_contract_assert( str_contains( $consumer_workflow, 'SUCCESS_REQUIRES_PR: ${{ needs.run-docs-agent-release.outputs.success_requires_pr }}' ), 'Release publication report must consume the producer publication requirement.' );

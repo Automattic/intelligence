@@ -12,16 +12,9 @@
 
 name: Release
 
+# Read-only by default; the release job grants the writes it needs.
 permissions:
-  contents: write
-  issues: write
-  pull-requests: write
-  # A reusable workflow cannot request more than its caller grants. The shared
-  # release workflow declares id-token: write from homeboy-action v2.20.0 so
-  # release.publish can use npm trusted publishing (OIDC) instead of a token.
-  # Without this line the run is rejected before any job starts, with a bare
-  # startup_failure and no log to explain it.
-  id-token: write
+  contents: read
 
 on:
   push:
@@ -39,7 +32,21 @@ concurrency:
 
 jobs:
   release:
-    uses: Extra-Chill/homeboy-action/.github/workflows/release.yml@v2
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      # A reusable workflow cannot request more than its caller grants. The
+      # shared release workflow can use npm trusted publishing (OIDC) from
+      # homeboy-action v2.20.0; without this grant such a run is rejected
+      # before any job starts, with a bare startup_failure and no log.
+      id-token: write
+    # Pinned to a commit; action-ref pins the composite action it checks out.
+    uses: Extra-Chill/homeboy-action/.github/workflows/release.yml@f703ee36a8cfbe77cf94ece5cb02a05c04f2ec94 # v2.29.3
     with:
       dry-run: ${{ inputs.dry-run || false }}
-    secrets: inherit
+      action-ref: f703ee36a8cfbe77cf94ece5cb02a05c04f2ec94
+    # Only the credentials the release workflow uses for this repository.
+    secrets:
+      HOMEBOY_APP_ID: ${{ secrets.HOMEBOY_APP_ID }}
+      HOMEBOY_APP_PRIVATE_KEY: ${{ secrets.HOMEBOY_APP_PRIVATE_KEY }}
