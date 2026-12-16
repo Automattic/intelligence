@@ -88,6 +88,9 @@ function intelligence_bootstrap(): void {
 	// REST reads for visitors who cannot view the private corpus.
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-private-access.php';
 	Intelligence_Wiki_Private_Access::register();
+	// Attachments, comments, child pages, and author lists of wiki posts follow the same read policy.
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-related-access.php';
+	Intelligence_Wiki_Related_Access::register();
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/frontend/class-intelligence-frontend-contracts.php';
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-brains.php';
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-brain-backfill-saturation.php';

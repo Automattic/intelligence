@@ -34,6 +34,11 @@ function update_option( string $key, $value, $_autoload = null ): bool {
 	return true;
 }
 
+// Stored totals are reported to principals that may see omitted results.
+function current_user_can( string $capability ): bool {
+	return 'edit_pages' === $capability;
+}
+
 function current_time( string $_type ): string {
 	return '2026-04-28 12:00:00';
 }

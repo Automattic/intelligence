@@ -612,6 +612,9 @@ class Intelligence_Wiki_Graph_Store {
 	 * This is deliberately read-only: it shapes facts already present in the
 	 * graph tables for UI/API consumers without extracting or inventing edges.
 	 *
+	 * Principals that cannot see omitted results get a bounded read (see
+	 * Intelligence_Wiki_Public_Read_Policy::graph_limit()) and no stored totals.
+	 *
 	 * @param string $root Root slug.
 	 * @param int    $limit Maximum entity nodes to include. Zero means all.
 	 * @return array{success:bool,root:string,nodes:array<int,array>,edges:array<int,array>,counts:array<string,int>,totals?:array{entities:int,relations:int},message?:string,omitted?:int,diagnostics?:array<int,array<string,mixed>>}
@@ -635,8 +638,8 @@ class Intelligence_Wiki_Graph_Store {
 		self::ensure_schema();
 
 		global $wpdb;
-		$limit  = max( 0, $limit );
-		$totals = self::root_graph_totals( $root );
+		$limit  = Intelligence_Wiki_Public_Read_Policy::graph_limit( $limit );
+		$totals = self::reportable_root_totals( $root );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 		// phpcs:disable WordPress.DB.PreparedSQL -- Table name from $wpdb->prefix, not user input.
@@ -733,8 +736,7 @@ class Intelligence_Wiki_Graph_Store {
 					'nodes' => 0,
 					'edges' => 0,
 				),
-				'totals'  => $totals,
-			) + self::omission_fields( $omitted );
+			) + self::totals_field( $totals ) + self::omission_fields( $omitted );
 		}
 
 		$edges = array();
@@ -798,8 +800,28 @@ class Intelligence_Wiki_Graph_Store {
 				'nodes' => count( $nodes ),
 				'edges' => count( $edges ),
 			),
-			'totals'  => $totals,
-		) + self::omission_fields( $omitted );
+		) + self::totals_field( $totals ) + self::omission_fields( $omitted );
+	}
+
+	/**
+	 * Stored entity/relation totals for a root, or null when the current
+	 * principal may not see them (they include facts hidden by the read policy).
+	 *
+	 * @param string $root Normalized root slug.
+	 * @return array{entities:int,relations:int}|null
+	 */
+	private static function reportable_root_totals( string $root ): ?array {
+		return Intelligence_Wiki_Public_Read_Policy::can_see_graph_totals() ? self::root_graph_totals( $root ) : null;
+	}
+
+	/**
+	 * Totals field to merge into a graph payload.
+	 *
+	 * @param array{entities:int,relations:int}|null $totals Reportable totals.
+	 * @return array{totals?:array{entities:int,relations:int}}
+	 */
+	private static function totals_field( ?array $totals ): array {
+		return null === $totals ? array() : array( 'totals' => $totals );
 	}
 
 	/**
@@ -858,7 +880,7 @@ class Intelligence_Wiki_Graph_Store {
 			);
 		}
 
-		$limit = max( 0, $limit );
+		$limit = Intelligence_Wiki_Public_Read_Policy::graph_limit( $limit );
 		$mode  = self::normalize_global_graph_mode( (string) ( $options['mode'] ?? '' ) );
 		if ( 'full' === $mode ) {
 			return array_merge(
@@ -894,37 +916,44 @@ class Intelligence_Wiki_Graph_Store {
 		$root_counts     = array();
 		$total_entities  = 0;
 		$total_relations = 0;
+		$report_totals   = Intelligence_Wiki_Public_Read_Policy::can_see_graph_totals();
 		foreach ( $roots as $root ) {
-			$totals           = self::root_graph_totals( $root );
-			$total_entities  += (int) $totals['entities'];
-			$total_relations += (int) $totals['relations'];
-			$expanded         = isset( $expanded_graph['roots'][ $root ] );
+			$totals   = $report_totals ? self::root_graph_totals( $root ) : null;
+			$expanded = isset( $expanded_graph['roots'][ $root ] );
+			if ( null !== $totals ) {
+				$total_entities  += (int) $totals['entities'];
+				$total_relations += (int) $totals['relations'];
+			}
 
 			$root_counts[ $root ] = array(
-				'nodes'    => $expanded ? (int) ( $expanded_graph['roots'][ $root ]['nodes'] ?? 0 ) : 0,
-				'edges'    => $expanded ? (int) ( $expanded_graph['roots'][ $root ]['edges'] ?? 0 ) : 0,
-				'totals'   => $totals,
+				'nodes' => $expanded ? (int) ( $expanded_graph['roots'][ $root ]['nodes'] ?? 0 ) : 0,
+				'edges' => $expanded ? (int) ( $expanded_graph['roots'][ $root ]['edges'] ?? 0 ) : 0,
+			) + self::totals_field( $totals ) + array(
 				'expanded' => $expanded,
 			);
 		}
 
 		$result = array(
-			'success'        => true,
-			'root'           => 'all',
-			'mode'           => 'summary',
-			'nodes'          => array_values( (array) ( $expanded_graph['nodes'] ?? array() ) ),
-			'edges'          => array_values( (array) ( $expanded_graph['edges'] ?? array() ) ),
-			'counts'         => array(
+			'success' => true,
+			'root'    => 'all',
+			'mode'    => 'summary',
+			'nodes'   => array_values( (array) ( $expanded_graph['nodes'] ?? array() ) ),
+			'edges'   => array_values( (array) ( $expanded_graph['edges'] ?? array() ) ),
+			'counts'  => array(
 				'nodes'             => (int) ( $expanded_graph['counts']['nodes'] ?? 0 ),
 				'edges'             => (int) ( $expanded_graph['counts']['edges'] ?? 0 ),
 				'stored_edges'      => (int) ( $expanded_graph['counts']['stored_edges'] ?? 0 ),
 				'cross_brain_edges' => (int) ( $expanded_graph['counts']['cross_brain_edges'] ?? 0 ),
 				'roots'             => count( $root_counts ),
 			),
-			'totals'         => array(
-				'entities'  => $total_entities,
-				'relations' => $total_relations,
-			),
+		) + self::totals_field(
+			$report_totals
+				? array(
+					'entities'  => $total_entities,
+					'relations' => $total_relations,
+				)
+				: null
+		) + array(
 			'roots'          => $root_counts,
 			'expanded_roots' => $expanded_roots,
 		);
@@ -1000,17 +1029,13 @@ class Intelligence_Wiki_Graph_Store {
 				);
 			}
 
-			$root_totals          = $graph['totals'] ?? array(
-				'entities'  => count( $node_id_map ),
-				'relations' => count( $graph['edges'] ),
-			);
-			$total_entities      += (int) $root_totals['entities'];
-			$total_relations     += (int) $root_totals['relations'];
+			$root_totals          = $graph['totals'] ?? null;
+			$total_entities      += (int) ( $root_totals['entities'] ?? 0 );
+			$total_relations     += (int) ( $root_totals['relations'] ?? 0 );
 			$root_counts[ $root ] = array(
-				'nodes'  => count( $node_id_map ),
-				'edges'  => count( $graph['edges'] ),
-				'totals' => $root_totals,
-			);
+				'nodes' => count( $node_id_map ),
+				'edges' => count( $graph['edges'] ),
+			) + self::totals_field( $root_totals );
 		}
 
 		$stored_edge_count = count( $edges );
@@ -1051,11 +1076,15 @@ class Intelligence_Wiki_Graph_Store {
 				'cross_brain_edges' => count( $edges ) - $stored_edge_count,
 				'roots'             => count( $root_counts ),
 			),
-			'totals'  => array(
-				'entities'  => $total_entities,
-				'relations' => $total_relations,
-			),
-			'roots'   => $root_counts,
+		) + self::totals_field(
+			Intelligence_Wiki_Public_Read_Policy::can_see_graph_totals()
+				? array(
+					'entities'  => $total_entities,
+					'relations' => $total_relations,
+				)
+				: null
+		) + array(
+			'roots' => $root_counts,
 		) + self::omission_fields( $omitted );
 	}
 
