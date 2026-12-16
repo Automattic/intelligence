@@ -367,6 +367,14 @@ class Intelligence_Wiki_Maintenance_Pending_Action {
 				);
 			}
 
+			// Re-check the live hierarchy: pages may have moved since staging.
+			if ( ! self::within_scope_root( array( $post_id, $new_parent_id ), $scope_root_id ) ) {
+				return array(
+					'success' => false,
+					'message' => 'wiki_maintain: reparent mutation is outside the scope root.',
+				);
+			}
+
 			if ( $post_id === $new_parent_id || in_array( $new_parent_id, Intelligence_Wiki_Helpers::expand_parent_subtree( $post_id ), true ) ) {
 				return array(
 					'success' => false,
@@ -411,7 +419,7 @@ class Intelligence_Wiki_Maintenance_Pending_Action {
 
 		if ( 'create_section_and_reparent' === $action ) {
 			$parent_id = (int) ( $mutation['parent_id'] ?? 0 );
-			if ( $parent_id <= 0 || ! in_array( $parent_id, $scope_ids, true ) ) {
+			if ( $parent_id <= 0 || ! in_array( $parent_id, $scope_ids, true ) || ! self::within_scope_root( array( $parent_id ), $scope_root_id ) ) {
 				return array(
 					'success' => false,
 					'message' => 'wiki_maintain: section parent is outside the approved scope.',
@@ -497,6 +505,25 @@ class Intelligence_Wiki_Maintenance_Pending_Action {
 			'success' => false,
 			'message' => "wiki_maintain: unsupported pending mutation action '{$action}'.",
 		);
+	}
+
+	/**
+	 * Whether every post currently sits inside the scope root subtree.
+	 *
+	 * Unscoped mutations (root ID 0) are not confined.
+	 *
+	 * @param int[] $post_ids      Post IDs to check.
+	 * @param int   $scope_root_id Scope root post ID.
+	 * @return bool
+	 */
+	private static function within_scope_root( array $post_ids, int $scope_root_id ): bool {
+		if ( $scope_root_id <= 0 ) {
+			return true;
+		}
+
+		$subtree = array_map( 'intval', Intelligence_Wiki_Helpers::expand_parent_subtree( $scope_root_id ) );
+
+		return array() === array_diff( array_map( 'intval', $post_ids ), $subtree );
 	}
 
 	/**

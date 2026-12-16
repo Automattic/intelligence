@@ -949,6 +949,15 @@ class Intelligence_Wiki_Maintain_Task extends SystemTask {
 			}
 
 			$old_parent_id = (int) $post->post_parent;
+			$scope_root_id = (int) ( $params['scope_root_post_id'] ?? 0 );
+
+			// Scoped runs may only reparent inside their root. Check before
+			// resolving, so an out-of-root target never creates parent stubs.
+			$scope_target = ctype_digit( $target_slug ) ? (int) $target_slug : $target_slug;
+			if ( $scope_root_id > 0 && ! Intelligence_Wiki_Helpers::is_within_write_root( $scope_target, $scope_root_id ) ) {
+				$this->failJob( $jobId, 'stub_leaf: reparent target is outside the scope root: ' . $target_slug );
+				return;
+			}
 
 			if ( ! empty( $params['stage_pending_actions'] ) ) {
 				$target_parent_id = $this->resolveParentIdForMutation( $target_slug );

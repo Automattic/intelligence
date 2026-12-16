@@ -93,10 +93,16 @@ class Intelligence_Wiki_Helpers {
 	 * Idempotent: re-running with the same path finds existing nodes at
 	 * each segment and creates none.
 	 *
-	 * @param string $slug_path Slash-delimited slug path (e.g. "woocommerce/apis/rest-api").
+	 * New stubs are never more visible than the article that caused them:
+	 * the leaf status is mapped through `auto_parent_status()`. Existing
+	 * parents keep their status, except auto-created stubs that a published
+	 * write passes through, which are published alongside it.
+	 *
+	 * @param string $slug_path   Slash-delimited slug path (e.g. "woocommerce/apis/rest-api").
+	 * @param string $leaf_status Status of the article being written under the path.
 	 * @return int|\WP_Error Leaf parent post ID on success, WP_Error on failure.
 	 */
-	public static function resolve_or_create_parent_path( string $slug_path ) {
+	public static function resolve_or_create_parent_path( string $slug_path, string $leaf_status = 'publish' ) {
 		$parts = array_values(
 			array_filter(
 				array_map( 'trim', explode( '/', $slug_path ) )
@@ -107,13 +113,17 @@ class Intelligence_Wiki_Helpers {
 			return new \WP_Error( 'invalid_path', 'Path is empty.' );
 		}
 
-		$parent_id = 0;
+		$stub_status = self::auto_parent_status( $leaf_status );
+		$parent_id   = 0;
 		foreach ( $parts as $slug ) {
 			$resolved = Intelligence_Wiki_Post_Path_Resolver::resolve_or_create_stub(
 				$slug,
 				$parent_id,
 				self::META_AUTO_STUB,
-				array( 'post_title' => self::normalize_auto_stub_title( $slug, $parent_id, $slug_path, $parts ) )
+				array(
+					'post_title'  => self::normalize_auto_stub_title( $slug, $parent_id, $slug_path, $parts ),
+					'post_status' => $stub_status,
+				)
 			);
 
 			if ( $resolved instanceof \WP_Error ) {
@@ -121,9 +131,120 @@ class Intelligence_Wiki_Helpers {
 			}
 
 			$parent_id = (int) $resolved;
+			self::publish_generated_parent( $parent_id, $stub_status, self::META_AUTO_STUB );
 		}
 
 		return $parent_id;
+	}
+
+	/**
+	 * Map an article status to the status of parents created on its behalf.
+	 *
+	 * Published articles keep publishing their parents. Private articles get
+	 * private parents; every other non-public status (draft, pending, future,
+	 * custom) gets draft parents so no new ancestor is publicly visible.
+	 *
+	 * @param string $leaf_status Status of the article being written.
+	 * @return string Status for newly created parent nodes.
+	 */
+	public static function auto_parent_status( string $leaf_status ): string {
+		$leaf_status = trim( $leaf_status );
+		if ( 'publish' === $leaf_status || 'private' === $leaf_status ) {
+			return $leaf_status;
+		}
+
+		return 'draft';
+	}
+
+	/**
+	 * Publish a non-public generated parent when a published write passes through it.
+	 *
+	 * Only nodes stamped with the given generator marker are touched, so
+	 * parents curated by hand keep whatever status they were given.
+	 *
+	 * @param int    $post_id     Parent post ID.
+	 * @param string $stub_status Status requested for the current write's parents.
+	 * @param string $marker_key  Generator marker meta key.
+	 */
+	private static function publish_generated_parent( int $post_id, string $stub_status, string $marker_key ): void {
+		if ( 'publish' !== $stub_status || $post_id <= 0 ) {
+			return;
+		}
+
+		$post = get_post( $post_id );
+		if ( ! $post instanceof \WP_Post || ! in_array( $post->post_status, array( 'private', 'draft' ), true ) ) {
+			return;
+		}
+
+		if ( '1' !== (string) get_post_meta( $post_id, $marker_key, true ) ) {
+			return;
+		}
+
+		wp_update_post(
+			array(
+				'ID'          => $post_id,
+				'post_status' => 'publish',
+			)
+		);
+	}
+
+	/**
+	 * Whether a write target sits inside a wiki root subtree.
+	 *
+	 * Single confinement check for automated writes (pipeline upserts,
+	 * maintenance reparents, staged mutations). Targets and roots may be a
+	 * post ID (int) or a slash path (string); an empty root path or root ID 0
+	 * means the write is unconfined.
+	 * A target equal to the root counts as inside it.
+	 *
+	 * @param int|string $target Post ID, or slash path of the post/parent being written.
+	 * @param int|string $root   Root post ID, or root slash path.
+	 * @return bool
+	 */
+	public static function is_within_write_root( $target, $root ): bool {
+		$root_path = self::write_root_path( $root );
+		if ( null === $root_path ) {
+			return false;
+		}
+		if ( '' === $root_path ) {
+			return true;
+		}
+
+		$target_path = self::write_root_path( $target );
+		if ( null === $target_path || '' === $target_path ) {
+			return false;
+		}
+
+		return $target_path === $root_path || str_starts_with( $target_path, $root_path . '/' );
+	}
+
+	/**
+	 * Normalize a post ID or slash path into a comparable wiki path.
+	 *
+	 * @param int|string $ref Post ID (int) or slash path (string).
+	 * @return string|null Normalized path, '' for an empty reference, null when an ID does not resolve.
+	 */
+	private static function write_root_path( $ref ): ?string {
+		if ( is_int( $ref ) ) {
+			$post_id = $ref;
+			if ( $post_id <= 0 ) {
+				return '';
+			}
+
+			$post = get_post( $post_id );
+			if ( ! $post instanceof \WP_Post || 'wiki' !== $post->post_type ) {
+				return null;
+			}
+
+			$ref = self::build_path( $post );
+		}
+
+		$parts = array_values( array_filter( array_map(
+			static fn( string $part ): string => sanitize_title( $part ),
+			explode( '/', trim( (string) $ref, "/ \t\n\r\0\x0B" ) )
+		) ) );
+
+		return implode( '/', $parts );
 	}
 
 	/**
@@ -178,15 +299,16 @@ class Intelligence_Wiki_Helpers {
 	 * implementation, not a deliberate semantic — the only meaningful
 	 * distinction is **slug-vs-numeric-ID**.
 	 *
-	 * @param string $parent_ref Numeric ID string OR slug OR slash-path.
+	 * @param string $parent_ref  Numeric ID string OR slug OR slash-path.
+	 * @param string $leaf_status Status of the article being written; bounds new stub visibility.
 	 * @return int|\WP_Error Resolved (or freshly-created) parent post ID.
 	 */
-	public static function resolve_write_parent( string $parent_ref ) {
+	public static function resolve_write_parent( string $parent_ref, string $leaf_status = 'publish' ) {
 		if ( ctype_digit( $parent_ref ) ) {
 			return self::resolve_article_id( $parent_ref );
 		}
 
-		return self::resolve_or_create_parent_path( $parent_ref );
+		return self::resolve_or_create_parent_path( $parent_ref, $leaf_status );
 	}
 
 	// ------------------------------------------------------------------
@@ -996,27 +1118,30 @@ class Intelligence_Wiki_Helpers {
 	 * observation leaves.
 	 *
 	 * @param string $observed_on YYYY-MM-DD.
+	 * @param string $leaf_status Status of the observation; bounds new calendar node visibility.
 	 * @return int|\WP_Error Day-parent post ID, or WP_Error on failure.
 	 */
-	public static function resolve_or_create_observation_parent( string $observed_on ) {
+	public static function resolve_or_create_observation_parent( string $observed_on, string $leaf_status = 'publish' ) {
 		list( $year, $month, $day ) = explode( '-', $observed_on );
 
-		$root = self::resolve_or_create_calendar_node( 'observations', 'Observations', 0, true );
+		$status = self::auto_parent_status( $leaf_status );
+
+		$root = self::resolve_or_create_calendar_node( 'observations', 'Observations', 0, true, $status );
 		if ( $root instanceof \WP_Error ) {
 			return $root;
 		}
 
-		$year_id = self::resolve_or_create_calendar_node( $year, $year, $root, true );
+		$year_id = self::resolve_or_create_calendar_node( $year, $year, $root, true, $status );
 		if ( $year_id instanceof \WP_Error ) {
 			return $year_id;
 		}
 
-		$month_id = self::resolve_or_create_calendar_node( $year . '-' . $month, $year . '-' . $month, $year_id, true );
+		$month_id = self::resolve_or_create_calendar_node( $year . '-' . $month, $year . '-' . $month, $year_id, true, $status );
 		if ( $month_id instanceof \WP_Error ) {
 			return $month_id;
 		}
 
-		$day_id = self::resolve_or_create_calendar_node( $observed_on, $observed_on, $month_id, true );
+		$day_id = self::resolve_or_create_calendar_node( $observed_on, $observed_on, $month_id, true, $status );
 		if ( $day_id instanceof \WP_Error ) {
 			return $day_id;
 		}
@@ -1031,9 +1156,12 @@ class Intelligence_Wiki_Helpers {
 	 * @param string $title        Title.
 	 * @param int    $parent_id    Parent post ID.
 	 * @param bool   $flag_as_node Whether to mark as calendar parent (vs root).
+	 * @param string $status       Status for a newly created node (see `auto_parent_status()`).
 	 * @return int|\WP_Error Post ID.
 	 */
-	public static function resolve_or_create_calendar_node( string $slug, string $title, int $parent_id, bool $flag_as_node ) {
+	public static function resolve_or_create_calendar_node( string $slug, string $title, int $parent_id, bool $flag_as_node, string $status = 'publish' ) {
+		$status = self::auto_parent_status( $status );
+
 		$found = get_posts( array(
 			'post_type'      => 'wiki',
 			'post_status'    => 'any',
@@ -1044,6 +1172,7 @@ class Intelligence_Wiki_Helpers {
 			'no_found_rows'  => true,
 		) );
 		if ( ! empty( $found ) ) {
+			self::publish_generated_parent( (int) $found[0], $status, self::META_CALENDAR_PARENT );
 			return (int) $found[0];
 		}
 
@@ -1052,7 +1181,7 @@ class Intelligence_Wiki_Helpers {
 			'post_title'     => $title,
 			'post_name'      => $slug,
 			'post_parent'    => $parent_id,
-			'post_status'    => 'publish',
+			'post_status'    => $status,
 			'post_content'   => '',
 			'comment_status' => 'closed',
 			'ping_status'    => 'closed',

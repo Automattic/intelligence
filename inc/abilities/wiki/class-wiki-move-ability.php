@@ -107,7 +107,11 @@ class Intelligence_Wiki_Move_Ability extends Intelligence_Wiki_Ability_Base {
 		if ( '' === $parent_input || '0' === $parent_input ) {
 			$new_parent = 0;
 		} else {
-			$resolved = Intelligence_Wiki_Helpers::resolve_write_parent( $parent_input );
+			$moved    = get_post( $post_id );
+			$resolved = Intelligence_Wiki_Helpers::resolve_write_parent(
+				$parent_input,
+				$moved instanceof \WP_Post ? (string) $moved->post_status : 'draft'
+			);
 			if ( is_wp_error( $resolved ) ) {
 				return array(
 					'success' => false,
