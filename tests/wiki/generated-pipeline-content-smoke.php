@@ -329,6 +329,7 @@ abstract class Intelligence_Wiki_Ability_Base {
 	protected static function scoped_wiki_brain_root( array $input ): string { unset( $input ); return ''; }
 	protected static function post_is_in_scoped_root( WP_Post $post, string $root ): bool { unset( $post, $root ); return true; }
 	protected static function scoped_root_denied_response( string $root ): array { return array( 'success' => false, 'root' => $root ); }
+	protected static function authorize_resolved_write( ?WP_Post $existing, string $final_status, int $parent_id = 0 ) { unset( $existing, $final_status, $parent_id ); return true; }
 }
 
 // Full Data Machine profile: these paths exercise Data Machine delegation.

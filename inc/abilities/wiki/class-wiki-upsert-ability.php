@@ -540,6 +540,24 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 			$dm_input['post_status'] = self::existing_post_status( $input, $existing );
 		}
 
+		// The target may have been matched by title + parent, provenance, or
+		// generated identity rather than an explicit slug, so the caller's
+		// per-article capabilities are checked against what was resolved.
+		$resolved_parent_id = 0;
+		if ( '' !== $write_parent_ref && '0' !== $write_parent_ref ) {
+			$existing_parent    = Intelligence_Wiki_Helpers::resolve_article_id( $write_parent_ref );
+			$resolved_parent_id = is_wp_error( $existing_parent ) ? 0 : (int) $existing_parent;
+		}
+		$allowed = self::authorize_resolved_write( $existing, (string) $dm_input['post_status'], $resolved_parent_id );
+		if ( true !== $allowed ) {
+			return array(
+				'success'    => false,
+				'action'     => 'rejected',
+				'error_code' => $allowed->get_error_code(),
+				'message'    => $allowed->get_error_message(),
+			);
+		}
+
 		// Resolve the write parent only after generated-page preflight has had
 		// a chance to reject or stage the write. Resolving slug paths creates
 		// auto-stub wiki nodes, so doing it earlier leaves visible empty leaves
