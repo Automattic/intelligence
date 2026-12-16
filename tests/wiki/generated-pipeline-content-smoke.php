@@ -314,6 +314,7 @@ function wp_parse_url( string $url, int $component = -1 ) {
 }
 function remove_filter( $hook, $callback ) { return true; }
 function wp_strip_all_tags( string $text ): string { return strip_tags( $text ); }
+function wp_kses_post( $data ) { return $data; }
 function has_blocks( string $content ): bool { return str_contains( $content, '<!-- wp:' ); }
 function do_blocks( string $content ): string { return $content; }
 function parse_blocks( string $content ): array {

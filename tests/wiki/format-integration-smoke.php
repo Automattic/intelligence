@@ -89,6 +89,11 @@ namespace {
 			return $value;
 		}
 	}
+	if ( ! function_exists( 'wp_kses_post' ) ) {
+		function wp_kses_post( $data ) {
+			return $data;
+		}
+	}
 	if ( ! function_exists( 'get_post' ) ) {
 		function get_post() {
 			return $GLOBALS['__current_post'] ?? null;
