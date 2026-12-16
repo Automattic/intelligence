@@ -93,6 +93,15 @@ class Intelligence_Ability_Invoker {
 if ( ! defined( 'DATAMACHINE_VERSION' ) ) {
 	define( 'DATAMACHINE_VERSION', 'test' );
 }
+// Render as an editor: the wiki read policy is exercised in tests/access.
+if ( ! function_exists( 'current_user_can' ) ) {
+	function current_user_can( $capability ): bool {
+		return 'edit_pages' === $capability;
+	}
+}
+
+require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-capabilities.php';
+require_once dirname( __DIR__, 2 ) . '/inc/wiki/class-intelligence-wiki-public-read-policy.php';
 require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-runtime-capabilities.php';
 require_once dirname( __DIR__, 2 ) . '/inc/wiki/class-intelligence-wiki-template.php';
 

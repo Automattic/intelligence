@@ -47,6 +47,8 @@ class WP_Post {
 	public string $post_content = 'Secret gumbo recipe';
 	public string $post_modified_gmt = '2026-06-02 00:00:00';
 	public string $post_name = 'private-recipe';
+	public string $post_status = 'publish';
+	public string $post_password = '';
 }
 
 class WP_Query {

@@ -189,7 +189,7 @@ class Intelligence_Wiki_List_Ability extends Intelligence_Wiki_Ability_Base {
 		$results                 = array();
 		$omitted                 = 0;
 		foreach ( $posts as $post ) {
-			if ( ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_post_sources( (int) $post->ID ) ) {
+			if ( ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_result( (int) $post->ID, (string) $post->post_status, $post ) ) {
 				++$omitted;
 				continue;
 			}
@@ -204,6 +204,8 @@ class Intelligence_Wiki_List_Ability extends Intelligence_Wiki_Ability_Base {
 			'results' => $results,
 			'count'   => count( $results ),
 		);
+
+		$omitted = Intelligence_Wiki_Public_Read_Policy::reportable_omitted( $omitted );
 		if ( $omitted > 0 ) {
 			$response['omitted']     = $omitted;
 			$response['diagnostics'] = Intelligence_Wiki_Public_Read_Policy::omission_diagnostics( $omitted );

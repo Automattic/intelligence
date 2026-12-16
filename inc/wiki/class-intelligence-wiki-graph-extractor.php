@@ -884,12 +884,12 @@ class Intelligence_Wiki_Graph_Extractor {
 		$ids = Intelligence_Wiki_Helpers::expand_parent_subtree( (int) $root_post->ID );
 		$ids = array_values( array_filter( $ids, static fn( int $id ): bool => $id !== (int) $root_post->ID ) );
 
-		// Only published pages feed the graph, which is readable wherever the
-		// published wiki is.
+		// Only published pages without a password feed the graph, which is
+		// readable wherever the published wiki is.
 		$posts = array();
 		foreach ( $ids as $id ) {
 			$post = get_post( $id );
-			if ( $post instanceof \WP_Post && 'wiki' === (string) $post->post_type && 'publish' === (string) $post->post_status ) {
+			if ( $post instanceof \WP_Post && 'wiki' === (string) $post->post_type && 'publish' === (string) $post->post_status && empty( $post->post_password ) ) {
 				$posts[] = $post;
 			}
 		}

@@ -252,7 +252,8 @@ class Intelligence_Wiki_Chronology_Ability extends Intelligence_Wiki_Ability_Bas
 		$parent_raw = (string) ( $input['parent'] ?? '' );
 		if ( '' !== $parent_raw && '0' !== $parent_raw ) {
 			$resolved = Intelligence_Wiki_Helpers::resolve_article_id( $parent_raw );
-			if ( is_wp_error( $resolved ) ) {
+			// A parent the principal may not read is reported like a missing one.
+			if ( is_wp_error( $resolved ) || ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_result( (int) $resolved ) ) {
 				return array(
 					'success' => false,
 					'message' => "Parent not found: {$parent_raw}",
@@ -437,7 +438,7 @@ class Intelligence_Wiki_Chronology_Ability extends Intelligence_Wiki_Ability_Bas
 		foreach ( array_chunk( $ids, 1000 ) as $chunk ) {
 			$placeholders = implode( ', ', array_fill( 0, count( $chunk ), '%d' ) );
 			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
-			$query = "SELECT ID, post_title, post_name, post_parent, post_status, post_date_gmt, post_modified_gmt
+			$query = "SELECT ID, post_title, post_name, post_parent, post_status, post_password, post_date_gmt, post_modified_gmt
 				FROM {$wpdb->posts}
 				WHERE ID IN ({$placeholders})";
 			$sql   = $wpdb->prepare(

@@ -262,7 +262,7 @@ class Intelligence_Search_Local {
 				continue;
 			}
 
-			if ( 'wiki' === $post_type && class_exists( 'Intelligence_Wiki_Public_Read_Policy' ) && ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_post_sources( (int) $post->ID ) ) {
+			if ( 'wiki' === $post_type && class_exists( 'Intelligence_Wiki_Public_Read_Policy' ) && ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_result( (int) $post->ID, (string) $post->post_status, $post ) ) {
 				continue;
 			}
 

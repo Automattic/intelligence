@@ -509,10 +509,10 @@ foreach ( $abilities as $label => $ability ) {
 
 $extension = $abilities['corpus-retrieve extension']();
 intel_public_results_assert( 1 === $extension['count'] && 'wiki:21' === ( $extension['results'][0]['id'] ?? '' ), 'extension results keep only the readable wiki result' );
-intel_public_results_assert( 4 === ( $extension['diagnostics']['exclusions']['read_restricted'] ?? 0 ), 'extension results report omitted count' );
+intel_public_results_assert( ! isset( $extension['diagnostics']['exclusions']['read_restricted'] ), 'extension results do not report an omitted count to anonymous callers' );
 
 $timeline = $abilities['wiki-timeline']();
-intel_public_results_assert( 1 === ( $timeline['omitted'] ?? 0 ) && 'wiki_source_restricted_omitted' === ( $timeline['diagnostics'][0]['code'] ?? '' ), 'timeline reports a bounded omission diagnostic' );
+intel_public_results_assert( ! isset( $timeline['omitted'] ) && ! isset( $timeline['diagnostics'] ), 'timeline does not report omissions to anonymous callers' );
 
 $writes  = $GLOBALS['wpdb']->writes;
 $anon_mt = Intelligence_Wiki_Timeline_Ability::execute( array( 'root' => 'acme', 'since' => '2026-01-01', 'until' => '2026-12-31', 'group' => 'month', 'materialize' => true ) );

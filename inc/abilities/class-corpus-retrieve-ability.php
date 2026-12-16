@@ -169,6 +169,8 @@ class Intelligence_Corpus_Retrieve_Ability extends Intelligence_Wiki_Ability_Bas
 			array( 'retrieval_strategy' => 'extension' ),
 			(array) ( $result['diagnostics'] ?? array() )
 		);
+
+		$omitted = Intelligence_Wiki_Public_Read_Policy::reportable_omitted( $omitted );
 		if ( $omitted > 0 ) {
 			$result['diagnostics']['exclusions']                    = (array) ( $result['diagnostics']['exclusions'] ?? array() );
 			$result['diagnostics']['exclusions']['read_restricted'] = $omitted;
@@ -318,11 +320,12 @@ class Intelligence_Corpus_Retrieve_Ability extends Intelligence_Wiki_Ability_Bas
 			'corpora'     => empty( $corpora ) ? array( 'wiki' ) : $corpora,
 			'wiki_root'   => $wiki_root,
 		);
-		$diagnostics['lexical_candidate_count'] = count( $posts );
+		$read_restricted                        = Intelligence_Wiki_Public_Read_Policy::reportable_omitted( $readable['omitted'] );
+		$diagnostics['lexical_candidate_count'] = count( $readable['items'] ) + $read_restricted;
 		$diagnostics['exclusions']              = array(
 			'excluded_by_scope' => $excluded_by_scope,
 			'duplicates'        => $excluded_duplicates,
-			'read_restricted'   => $readable['omitted'],
+			'read_restricted'   => $read_restricted,
 		);
 		$diagnostics['result_quality']          = empty( $results ) ? 'empty' : 'lexical';
 		$diagnostics['coverage_gap']            = empty( $results );

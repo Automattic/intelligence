@@ -348,11 +348,17 @@ class Intelligence_Wiki_Helpers {
 	}
 
 	public static function format_article( \WP_Post $post ): array {
+		$parent_id    = (int) $post->post_parent;
 		$parent_title = '';
-		if ( $post->post_parent ) {
-			$parent = get_post( $post->post_parent );
+		if ( $parent_id ) {
+			$parent = get_post( $parent_id );
 			if ( $parent instanceof \WP_Post ) {
-				$parent_title = $parent->post_title;
+				if ( ! class_exists( 'Intelligence_Wiki_Public_Read_Policy' ) || Intelligence_Wiki_Public_Read_Policy::can_read_wiki_result( $parent_id, (string) $parent->post_status, $parent ) ) {
+					$parent_title = $parent->post_title;
+				} else {
+					// Parents the principal may not read are not referenced by ID or title.
+					$parent_id = 0;
+				}
 			}
 		}
 
@@ -364,7 +370,7 @@ class Intelligence_Wiki_Helpers {
 			'title'        => $post->post_title,
 			'slug'         => $post->post_name,
 			'status'       => $post->post_status,
-			'parent_id'    => $post->post_parent,
+			'parent_id'    => $parent_id,
 			'parent_title' => $parent_title,
 			'path'         => $path,
 			'modified'     => $post->post_modified,

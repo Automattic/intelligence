@@ -174,6 +174,10 @@ class Intelligence_Wiki_Template {
 	 * @return string HTML.
 	 */
 	public static function render_tree( array $attributes = array() ): string {
+		if ( ! Intelligence_Wiki_Public_Read_Policy::can_view_wiki() ) {
+			return '';
+		}
+
 		$current    = is_singular( 'wiki' ) ? get_post() : null;
 		$current_id = ( $current instanceof WP_Post && 'wiki' === $current->post_type ) ? (int) $current->ID : 0;
 		$root       = $current_id > 0 ? self::current_root_post() : null;
@@ -188,7 +192,7 @@ class Intelligence_Wiki_Template {
 			$count     = is_array( $root_node ) ? 1 + (int) ( $root_node['child_count'] ?? 0 ) : 0;
 		} else {
 			$tree  = 'full' === $mode ? self::build_tree() : self::build_archive_tree();
-			$count = wp_count_posts( 'wiki' )->publish;
+			$count = Intelligence_Wiki_Public_Read_Policy::can_see_omitted_results() ? (int) wp_count_posts( 'wiki' )->publish : count( self::wiki_hierarchy_rows() );
 		}
 
 		if ( empty( $tree ) && ! ( $root instanceof WP_Post ) ) {
@@ -229,6 +233,10 @@ class Intelligence_Wiki_Template {
 	 * @return string HTML.
 	 */
 	public static function render_breadcrumbs(): string {
+		if ( ! Intelligence_Wiki_Public_Read_Policy::can_view_wiki() ) {
+			return '';
+		}
+
 		$post = get_post();
 
 		if ( ! $post instanceof WP_Post || 'wiki' !== $post->post_type ) {
@@ -265,6 +273,10 @@ class Intelligence_Wiki_Template {
 	 * @return string HTML.
 	 */
 	public static function render_children(): string {
+		if ( ! Intelligence_Wiki_Public_Read_Policy::can_view_wiki() ) {
+			return '';
+		}
+
 		$post = get_post();
 
 		if ( ! $post instanceof WP_Post || 'wiki' !== $post->post_type ) {
@@ -306,6 +318,10 @@ class Intelligence_Wiki_Template {
 	 * @return string HTML.
 	 */
 	public static function render_backlinks(): string {
+		if ( ! Intelligence_Wiki_Public_Read_Policy::can_view_wiki() ) {
+			return '';
+		}
+
 		$post = get_post();
 
 		if ( ! $post instanceof WP_Post || 'wiki' !== $post->post_type || ! Intelligence_Runtime_Capabilities::has_data_machine() ) {
@@ -325,13 +341,22 @@ class Intelligence_Wiki_Template {
 			return '';
 		}
 
-		$result = $call['result'];
+		$result    = $call['result'];
+		$backlinks = array_values( array_filter(
+			array_slice( (array) $result['backlinks'], 0, self::WIKI_BACKLINKS_LIMIT ),
+			static function ( $backlink ): bool {
+				return is_array( $backlink ) && Intelligence_Wiki_Public_Read_Policy::can_read_wiki_result( (int) ( $backlink['source_id'] ?? 0 ) );
+			}
+		) );
+		if ( empty( $backlinks ) ) {
+			return '';
+		}
 
 		$html  = '<div class="wiki-backlinks">';
 		$html .= '<h2>' . esc_html__( 'Linked from', 'intelligence' ) . '</h2>';
 		$html .= '<ul class="wiki-backlinks-list">';
 
-		foreach ( array_slice( (array) $result['backlinks'], 0, self::WIKI_BACKLINKS_LIMIT ) as $backlink ) {
+		foreach ( $backlinks as $backlink ) {
 			$html .= '<li>';
 			$html .= '<a href="' . esc_url( $backlink['permalink'] ) . '">';
 			$html .= esc_html( $backlink['title'] );
@@ -361,6 +386,10 @@ class Intelligence_Wiki_Template {
 	 * @return string HTML.
 	 */
 	public static function render_semantic_graph( array $attributes = array() ): string {
+		if ( ! Intelligence_Wiki_Public_Read_Policy::can_view_wiki() ) {
+			return '';
+		}
+
 		$root = trim( (string) ( $attributes['root'] ?? '' ) );
 		if ( '' === $root ) {
 			$root = self::current_root_slug();
@@ -730,7 +759,7 @@ class Intelligence_Wiki_Template {
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Tree rendering needs a lean hierarchy scan; WP_Query would hydrate all post rows and meta.
 		$rows = $wpdb->get_results(
-			"SELECT p.ID, p.post_parent, p.post_name, p.post_title
+			"SELECT p.ID, p.post_parent, p.post_name, p.post_title, p.post_status, p.post_password
 			FROM {$wpdb->posts} p
 			WHERE p.post_type = 'wiki'
 				AND p.post_status = 'publish'
@@ -745,8 +774,12 @@ class Intelligence_Wiki_Template {
 			ARRAY_A
 		);
 
+		// Pages the principal may not read are left out of every tree, children,
+		// and count rendering, along with the subtrees beneath them.
+		$rows = Intelligence_Wiki_Public_Read_Policy::filter_wiki_results( is_array( $rows ) ? $rows : array(), 'ID', 'post_status' )['items'];
+
 		self::$wiki_hierarchy_rows = array();
-		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
+		foreach ( $rows as $row ) {
 			self::$wiki_hierarchy_rows[] = array(
 				'ID'          => $row['ID'],
 				'post_parent' => $row['post_parent'],
@@ -839,7 +872,7 @@ class Intelligence_Wiki_Template {
 			$root                      = $parent;
 		}
 
-		return $root;
+		return Intelligence_Wiki_Public_Read_Policy::can_read_wiki_result( (int) $root->ID, (string) $root->post_status, $root ) ? $root : null;
 	}
 
 	/**
@@ -952,7 +985,10 @@ class Intelligence_Wiki_Template {
 			if ( ! $parent instanceof WP_Post ) {
 				break;
 			}
-			array_unshift( $ancestors, $parent );
+			// Ancestors the principal may not read are left out of the trail.
+			if ( Intelligence_Wiki_Public_Read_Policy::can_read_wiki_result( (int) $parent->ID, (string) $parent->post_status, $parent ) ) {
+				array_unshift( $ancestors, $parent );
+			}
 			$current = $parent;
 		}
 
