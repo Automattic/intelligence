@@ -1872,6 +1872,10 @@ class Intelligence_Command {
 			}
 
 			if ( 'add' === $action ) {
+				if ( null === Intelligence_Config_Values::subscription( compact( 'provider', 'type', 'target' ) ) ) {
+					WP_CLI::error( 'Invalid subscription: provider and type must be slugs (letters, digits, . _ -), target a plain identifier.' );
+				}
+
 				$added = Intelligence_Sources::add_subscription( $provider, $type, $target, $agent_slug );
 
 				if ( $added ) {

@@ -64,6 +64,7 @@ final class Intelligence_Read_Remote {
 		$target_tool   = '';
 		$target_tools  = array();
 		$augmentations = array();
+		$pinned        = array();
 
 		if ( Intelligence_Read_Ref_Parser::KIND_SOURCE_ID === $kind ) {
 			$intent = Intelligence_Provider_Tool_Resolver::INTENT_FETCH_BY_ID;
@@ -80,7 +81,8 @@ final class Intelligence_Read_Remote {
 						$intent = (string) $match['intent'];
 					}
 					if ( ! empty( $match['params'] ) && is_array( $match['params'] ) ) {
-						$extra = array_merge( $match['params'], $extra );
+						$pinned = $match['params'];
+						$extra  = array_merge( $extra, $match['params'] );
 					}
 					$extra = self::apply_extra_param_aliases( $extra, is_array( $match['extra_param_aliases'] ?? null ) ? $match['extra_param_aliases'] : array() );
 				} else {
@@ -109,7 +111,8 @@ final class Intelligence_Read_Remote {
 			$target_tools  = is_array( $match['tools'] ?? null ) ? $match['tools'] : array();
 			$augmentations = is_array( $match['augmentations'] ?? null ) ? $match['augmentations'] : array();
 			if ( ! empty( $match['params'] ) && is_array( $match['params'] ) ) {
-				$extra = array_merge( $match['params'], $extra );
+				$pinned = $match['params'];
+				$extra  = array_merge( $extra, $match['params'] );
 			}
 			$extra  = self::apply_extra_param_aliases( $extra, is_array( $match['extra_param_aliases'] ?? null ) ? $match['extra_param_aliases'] : array() );
 			$intent = '' !== (string) $match['intent'] ? (string) $match['intent'] : Intelligence_Provider_Tool_Resolver::INTENT_FETCH_BY_URL;
@@ -165,6 +168,7 @@ final class Intelligence_Read_Remote {
 			'tools'         => $target_tools,
 			'via'           => $via,
 			'extra'         => $extra,
+			'pinned'        => $pinned,
 			'augmentations' => $augmentations,
 		);
 
@@ -326,9 +330,10 @@ final class Intelligence_Read_Remote {
 			$tool,
 			(string) $ctx['intent'],
 			array(
-				'id'    => (string) $ctx['id'],
-				'url'   => (string) $ctx['url'],
-				'extra' => is_array( $ctx['extra'] ?? null ) ? $ctx['extra'] : array(),
+				'id'     => (string) $ctx['id'],
+				'url'    => (string) $ctx['url'],
+				'extra'  => is_array( $ctx['extra'] ?? null ) ? $ctx['extra'] : array(),
+				'pinned' => is_array( $ctx['pinned'] ?? null ) ? $ctx['pinned'] : array(),
 			)
 		);
 

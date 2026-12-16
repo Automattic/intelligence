@@ -18,6 +18,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 use Automattic\PhpMcpClient\Client\McpClient;
 
+require_once __DIR__ . '/../class-intelligence-config-values.php';
+
 class Intelligence_DiscoverAbility {
 
 	private static bool $registered = false;
@@ -53,7 +55,7 @@ class Intelligence_DiscoverAbility {
 							),
 							'apply'      => array(
 								'type'        => 'boolean',
-								'description' => 'Apply discovered config immediately. Default true.',
+								'description' => 'Apply discovered config immediately. Default false: review the discovered values, then re-run with apply=true to save them.',
 							),
 							'agent_slug' => array(
 								'type'        => 'string',
@@ -129,7 +131,7 @@ class Intelligence_DiscoverAbility {
 		$agent_slug = $config['agent_slug'] ?? $agent_slug;
 		$username   = $input['username'] ?? self::owner_login( $agent_slug );
 		$merge      = $input['merge'] ?? true;
-		$apply      = $input['apply'] ?? true;
+		$apply      = ! empty( $input['apply'] );
 		$server_key = $input['server'] ?? '';
 
 		if ( empty( $username ) ) {
@@ -335,6 +337,9 @@ class Intelligence_DiscoverAbility {
 
 		$result['status'] = 'attempted';
 
+		// Discovery only calls tools positively identified as read-only.
+		$tools = self::read_only_tools( $tools );
+
 		// --- Profile / user tools: extract team and role ---
 		$profile_tools = Intelligence_Context_Client::find_tools( $tools, array( 'lookup', 'search', 'profile', 'user', 'people' ) );
 
@@ -352,8 +357,9 @@ class Intelligence_DiscoverAbility {
 					continue;
 				}
 
-				$team = self::extract_field( $text, array( 'team', 'division', 'group' ) );
-				$role = self::extract_field( $text, array( 'role', 'title', 'position', 'job' ) );
+				$single = ! str_contains( strtolower( (string) $name ), 'search' );
+				$team   = self::extract_profile_field( $text, array( 'team', 'division', 'group' ), $username, $single );
+				$role   = self::extract_profile_field( $text, array( 'role', 'title', 'position', 'job' ), $username, $single );
 
 				if ( ! empty( $team ) && empty( $result['team'] ) ) {
 					$result['team'] = $team;
@@ -392,11 +398,16 @@ class Intelligence_DiscoverAbility {
 					$item = ltrim( $item, '#' );
 					$item = sanitize_title( $item );
 					if ( ! empty( $item ) && ! self::looks_like_error( $item ) && self::is_valid_target( $item ) ) {
-						$result['subscriptions'][] = array(
-							'provider' => $provider,
-							'type'     => $sub_type,
-							'target'   => $item,
+						$sub = Intelligence_Config_Values::subscription(
+							array(
+								'provider' => $provider,
+								'type'     => $sub_type,
+								'target'   => $item,
+							)
 						);
+						if ( null !== $sub ) {
+							$result['subscriptions'][] = $sub;
+						}
 					}
 				}
 
@@ -449,27 +460,79 @@ class Intelligence_DiscoverAbility {
 	}
 
 	/**
-	 * Extract a field value from structured or unstructured text.
+	 * Keep only tools positively identified as read-only.
 	 *
-	 * Handles nested JSON responses like {"results": [{"team_group": "..."}]}
-	 * by recursing into arrays and objects.
+	 * @param array $tools Provider tools.
+	 * @return array
 	 */
-	private static function extract_field( string $text, array $labels ): string {
+	private static function read_only_tools( array $tools ): array {
+		return array_values(
+			array_filter(
+				$tools,
+				static fn( $tool ): bool => is_array( $tool ) && Intelligence_Provider_Tool_Resolver::is_read_only_tool( $tool )
+			)
+		);
+	}
+
+	/**
+	 * Extract a team/role field from a structured profile record.
+	 *
+	 * Only structured (JSON) responses are considered. The record that holds
+	 * the field must be the looked-up user's own record: an entry whose
+	 * identity field matches the username or, for profile-style (non-search)
+	 * tools, a top-level single-record object. The value must be a short
+	 * plain label; free text is discarded.
+	 *
+	 * @param string   $text          Tool response text.
+	 * @param string[] $labels        Field labels to look for.
+	 * @param string   $username      Looked-up username.
+	 * @param bool     $single_record Whether a top-level object without identity fields is accepted.
+	 * @return string Validated label, or ''.
+	 */
+	private static function extract_profile_field( string $text, array $labels, string $username, bool $single_record = true ): string {
 		$decoded = json_decode( $text, true );
-		if ( is_array( $decoded ) ) {
-			$value = self::find_field_recursive( $decoded, $labels );
-			if ( ! empty( $value ) ) {
-				return $value;
+		if ( ! is_array( $decoded ) ) {
+			return '';
+		}
+
+		$record = self::profile_record( $decoded, $username, $single_record );
+		if ( null === $record ) {
+			return '';
+		}
+
+		return Intelligence_Config_Values::discovered_label( self::find_record_field( $record, $labels ) );
+	}
+
+	/**
+	 * Find a scalar field on a profile record or its nested profile objects.
+	 *
+	 * Lists inside the record (posts, activity, ...) are not searched.
+	 *
+	 * @param array    $record Profile record.
+	 * @param string[] $labels Field labels.
+	 * @param int      $depth  Recursion depth.
+	 * @return string
+	 */
+	private static function find_record_field( array $record, array $labels, int $depth = 0 ): string {
+		foreach ( $labels as $label ) {
+			$label_lower = strtolower( $label );
+			foreach ( $record as $key => $value ) {
+				if ( is_string( $key ) && is_string( $value ) && '' !== trim( $value ) && str_contains( strtolower( $key ), $label_lower ) ) {
+					return trim( $value );
+				}
 			}
 		}
 
-		// Fallback: regex on raw text.
-		foreach ( $labels as $label ) {
-			$pattern = '/\b' . preg_quote( $label, '/' ) . '\s*[:=]\s*(.+)/i';
-			if ( preg_match( $pattern, $text, $matches ) ) {
-				$value = trim( $matches[1] );
-				$value = rtrim( $value, ',' );
-				return $value;
+		if ( $depth >= 2 ) {
+			return '';
+		}
+
+		foreach ( $record as $value ) {
+			if ( is_array( $value ) && ! array_is_list( $value ) ) {
+				$found = self::find_record_field( $value, $labels, $depth + 1 );
+				if ( '' !== $found ) {
+					return $found;
+				}
 			}
 		}
 
@@ -477,52 +540,87 @@ class Intelligence_DiscoverAbility {
 	}
 
 	/**
-	 * Recursively search a decoded JSON structure for a field matching any label.
+	 * Locate the looked-up user's own record in a decoded profile response.
 	 *
-	 * Checks keys with partial matching (e.g., "team" matches "team_group").
-	 * Recurses into nested arrays and objects.
+	 * @param array  $decoded  Decoded response.
+	 * @param string $username Username.
+	 * @param int    $depth    Recursion depth.
+	 * @return array|null
 	 */
-	private static function find_field_recursive( array $data, array $labels, int $depth = 0 ): string {
-		if ( $depth > 5 ) {
-			return '';
+	private static function profile_record( array $decoded, string $username, bool $single_record = true, int $depth = 0 ): ?array {
+		if ( $depth > 3 ) {
+			return null;
 		}
 
-		// Check direct keys at this level.
-		foreach ( $labels as $label ) {
-			$label_lower = strtolower( $label );
-			foreach ( $data as $key => $value ) {
-				if ( ! is_string( $key ) ) {
+		$identity = self::record_identity_matches( $decoded, $username );
+		if ( true === $identity ) {
+			return $decoded;
+		}
+
+		// A top-level object without identity fields is the tool's own
+		// single-record answer (e.g. a "me"/profile lookup).
+		if ( $single_record && 0 === $depth && null === $identity && ! array_is_list( $decoded ) && ! self::has_record_list( $decoded ) ) {
+			return $decoded;
+		}
+
+		foreach ( $decoded as $value ) {
+			if ( ! is_array( $value ) ) {
+				continue;
+			}
+			$candidates = array_is_list( $value ) ? $value : array( $value );
+			foreach ( $candidates as $candidate ) {
+				if ( ! is_array( $candidate ) ) {
 					continue;
 				}
-				// Exact match or key contains the label (e.g., "team_group" contains "team").
-				if ( strtolower( $key ) === $label_lower || str_contains( strtolower( $key ), $label_lower ) ) {
-					if ( is_string( $value ) && ! empty( trim( $value ) ) ) {
-						return trim( $value );
-					}
+				if ( true === self::record_identity_matches( $candidate, $username ) ) {
+					return $candidate;
+				}
+				$nested = self::profile_record( $candidate, $username, false, $depth + 1 );
+				if ( null !== $nested ) {
+					return $nested;
 				}
 			}
 		}
 
-		// Recurse into nested arrays/objects.
-		foreach ( $data as $value ) {
-			if ( is_array( $value ) ) {
-				// If it's a list of objects, check the first one.
-				if ( isset( $value[0] ) && is_array( $value[0] ) ) {
-					$found = self::find_field_recursive( $value[0], $labels, $depth + 1 );
-					if ( ! empty( $found ) ) {
-						return $found;
-					}
-				} elseif ( ! isset( $value[0] ) ) {
-					// Associative array — recurse.
-					$found = self::find_field_recursive( $value, $labels, $depth + 1 );
-					if ( ! empty( $found ) ) {
-						return $found;
-					}
-				}
+		return null;
+	}
+
+	/**
+	 * Whether a record's identity fields match the username.
+	 *
+	 * @param array  $record   Record.
+	 * @param string $username Username.
+	 * @return bool|null True on match, false on mismatch, null when the record has no identity field.
+	 */
+	private static function record_identity_matches( array $record, string $username ): ?bool {
+		$found = false;
+		foreach ( array( 'username', 'user_login', 'login', 'user_name', 'handle', 'user', 'slug' ) as $key ) {
+			if ( ! isset( $record[ $key ] ) || ! is_scalar( $record[ $key ] ) ) {
+				continue;
+			}
+			$found = true;
+			if ( 0 === strcasecmp( ltrim( trim( (string) $record[ $key ] ), '@' ), ltrim( trim( $username ), '@' ) ) ) {
+				return true;
 			}
 		}
 
-		return '';
+		return $found ? false : null;
+	}
+
+	/**
+	 * Whether a decoded object wraps a list of records (search-style results).
+	 *
+	 * @param array $decoded Decoded object.
+	 * @return bool
+	 */
+	private static function has_record_list( array $decoded ): bool {
+		foreach ( $decoded as $value ) {
+			if ( is_array( $value ) && array_is_list( $value ) && isset( $value[0] ) && is_array( $value[0] ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**

@@ -1253,6 +1253,30 @@ class Intelligence_Context_Client {
 	}
 
 	/**
+	 * Keep only provider enum values that are bounded slugs.
+	 *
+	 * Provider names are rendered into agent context, so values with spaces,
+	 * punctuation, markup, or excessive length are dropped.
+	 *
+	 * @param array $values Raw provider enum values.
+	 * @return string[]
+	 */
+	private static function valid_provider_names( array $values ): array {
+		$providers = array();
+		foreach ( $values as $value ) {
+			if ( ! is_scalar( $value ) ) {
+				continue;
+			}
+			$value = trim( (string) $value );
+			if ( '' !== $value && strlen( $value ) <= 64 && 1 === preg_match( '/^[A-Za-z0-9][A-Za-z0-9._-]*$/D', $value ) ) {
+				$providers[] = $value;
+			}
+		}
+
+		return array_values( array_unique( $providers ) );
+	}
+
+	/**
 	 * Parse provider discovery and retain bounded schema diagnostics.
 	 *
 	 * @return array{providers:string[],diagnostics:array}
@@ -1298,7 +1322,7 @@ class Intelligence_Context_Client {
 
 			$enum       = $provider_schema['enum'] ?? null;
 			$enum_found = is_array( $enum );
-			$providers  = $enum_found ? array_values( array_unique( array_filter( array_map( 'strval', $enum ) ) ) ) : array();
+			$providers  = $enum_found ? self::valid_provider_names( $enum ) : array();
 			$shape      = $enum_found
 				? 'properties.provider.enum'
 				: ( array_key_exists( 'provider', $props ) ? 'properties.provider' : ( array_key_exists( 'properties', $schema ) ? 'properties' : 'root' ) );

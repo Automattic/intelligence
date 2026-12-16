@@ -254,7 +254,7 @@ namespace {
 	intel_assert( 'Design' === ( $agent['agent_config']['intelligence']['team'] ?? null ), 'new agent receives the config' );
 	$files = $GLOBALS['intel_setup_files']['intelligence-newbie'] ?? array();
 	intel_assert( intelligence_generate_soul( 'intelligence-newbie', 'newbie', 'Acme' ) === ( $files['SOUL.md'] ?? null ), 'SOUL.md is the Intelligence scaffold' );
-	intel_assert( str_contains( $files['USER.md'] ?? '', '- **Team:** Design' ) && str_contains( $files['USER.md'] ?? '', '- **Username:** newbie' ), 'USER.md is the Intelligence scaffold with the config' );
+	intel_assert( str_contains( $files['USER.md'] ?? '', '- **Team:** "Design"' ) && str_contains( $files['USER.md'] ?? '', '- **Username:** newbie' ), 'USER.md is the Intelligence scaffold with the config' );
 
 	echo "\nAll setup assertions passed.\n";
 }
