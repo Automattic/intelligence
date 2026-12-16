@@ -102,6 +102,14 @@ function get_posts( array $args ): array {
 	return array();
 }
 
+if ( ! class_exists( 'Intelligence_Wiki_Public_Read_Policy' ) ) {
+	// Scanner equivalence only: every resolved target is readable here.
+	class Intelligence_Wiki_Public_Read_Policy { // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound
+		public static function can_read_wiki_result( $post_id, $status = null ): bool { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed
+			return true;
+		}
+	}
+}
 require_once dirname( __DIR__, 2 ) . '/inc/wiki/class-intelligence-wiki-wikilink-render.php';
 require_once dirname( __DIR__, 2 ) . '/inc/wiki/class-intelligence-wiki-linkgraph.php';
 
