@@ -27,6 +27,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-import-adapter-interface.php';
+require_once __DIR__ . '/class-import-path-guard.php';
 
 class Intelligence_Markdown_Folder_Adapter implements Intelligence_Import_Adapter_Interface {
 
@@ -148,11 +149,7 @@ class Intelligence_Markdown_Folder_Adapter implements Intelligence_Import_Adapte
 		string $default_parent_path,
 		array $options
 	) {
-		if ( is_readable( $file ) ) {
-			$raw = file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local import source file.
-		} else {
-			$raw = false;
-		}
+		$raw = Intelligence_Import_Path_Guard::read_file( $file, $vault_root );
 		if ( false === $raw ) {
 			return "Could not read file: {$file}";
 		}
@@ -207,6 +204,9 @@ class Intelligence_Markdown_Folder_Adapter implements Intelligence_Import_Adapte
 	 * VCS / build directories in SKIP_DIRS. Subclasses extend the skip
 	 * list by overriding `should_skip_dir()`.
 	 *
+	 * Symlinked directories are not descended into, and file entries are
+	 * yielded only when their resolved target stays inside the root.
+	 *
 	 * @param string $root Absolute path to the vault root.
 	 * @return \Generator<string>
 	 */
@@ -215,10 +215,14 @@ class Intelligence_Markdown_Folder_Adapter implements Intelligence_Import_Adapte
 		if ( ! is_dir( $root ) || ! is_readable( $root ) ) {
 			return;
 		}
+		$real_root = Intelligence_Import_Path_Guard::real_root( $root );
+		if ( null === $real_root ) {
+			return;
+		}
 
 		$directory_iter = new \RecursiveDirectoryIterator(
 			$root,
-			\FilesystemIterator::SKIP_DOTS | \FilesystemIterator::FOLLOW_SYMLINKS
+			\FilesystemIterator::SKIP_DOTS
 		);
 
 		$filter = new \RecursiveCallbackFilterIterator(
@@ -237,9 +241,14 @@ class Intelligence_Markdown_Folder_Adapter implements Intelligence_Import_Adapte
 		);
 
 		foreach ( $iterator as $file ) {
-			if ( $file->isFile() ) {
-				yield $file->getPathname();
+			if ( ! $file->isFile() ) {
+				continue;
 			}
+			$real = realpath( $file->getPathname() );
+			if ( false === $real || ! Intelligence_Import_Path_Guard::is_within( $real, $real_root ) ) {
+				continue;
+			}
+			yield $file->getPathname();
 		}
 	}
 

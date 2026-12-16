@@ -444,7 +444,9 @@ abstract class Intelligence_Wiki_Cli_Extended_Commands {
 
 		$input['preview'] = empty( $assoc_args['apply'] );
 
-		$result = Intelligence_Wiki_Import_Ability::execute( $input );
+		// CLI operators already hold shell access, so `--from` may name any
+		// readable directory.
+		$result = Intelligence_Wiki_Import_Ability::execute_trusted( $input );
 
 		if ( 'json' === $format ) {
 			WP_CLI::log( (string) wp_json_encode( $result, JSON_PRETTY_PRINT ) );
