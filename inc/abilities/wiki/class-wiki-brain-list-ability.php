@@ -106,29 +106,24 @@ class Intelligence_Wiki_Brain_List_Ability extends Intelligence_Wiki_Ability_Bas
 	 * @return array<string,mixed>
 	 */
 	private static function format_brain( array $brain, string $status, array $post_index ): array {
-		$root      = sanitize_title( (string) ( $brain['root'] ?? $brain['slug'] ?? '' ) );
+		$fields    = Intelligence_Wiki_Brains::public_fields( $brain );
+		$root      = $fields['root'];
 		$root_post = '' !== $root ? self::root_post( $root, $status, $post_index ) : null;
-		$root_meta = is_array( $brain['root_meta'] ?? null ) ? $brain['root_meta'] : array();
 		$count     = isset( $post_index['counts'][ $root ] ) ? (int) $post_index['counts'][ $root ] : 0;
 
-		$description = trim( (string) ( $brain['description'] ?? '' ) );
-		if ( '' === $description ) {
-			$description = trim( (string) ( $root_meta['description'] ?? '' ) );
-		}
-
 		return array(
-			'slug'           => sanitize_title( (string) ( $brain['slug'] ?? $root ) ),
+			'slug'           => $fields['slug'],
 			'root'           => $root,
-			'display_title'  => trim( (string) ( $brain['display_title'] ?? ( $root_meta['display_title'] ?? $root ) ) ),
-			'description'    => $description,
+			'display_title'  => $fields['display_title'],
+			'description'    => $fields['description'],
 			'agent'          => sanitize_title( (string) ( $brain['agent'] ?? '' ) ),
-			'bundle_version' => trim( (string) ( $brain['bundle_version'] ?? '' ) ),
+			'bundle_version' => $fields['bundle_version'],
 			'root_exists'    => $root_post instanceof WP_Post,
 			'root_id'        => $root_post instanceof WP_Post ? (int) $root_post->ID : 0,
 			'root_url'       => $root_post instanceof WP_Post ? get_permalink( $root_post ) : '',
 			'article_count'  => $root_post instanceof WP_Post ? $count : 0,
 			'status'         => $root_post instanceof WP_Post ? 'available' : 'coming_online',
-			'root_meta'      => $root_meta,
+			'root_meta'      => $fields['root_meta'],
 		);
 	}
 

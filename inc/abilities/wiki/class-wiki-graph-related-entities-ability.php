@@ -130,9 +130,11 @@ class Intelligence_Wiki_Graph_Related_Entities_Ability extends Intelligence_Wiki
 			'relations' => $relations['items'],
 			'count'     => count( $relations['items'] ),
 		);
-		if ( $relations['omitted'] > 0 ) {
-			$response['omitted']     = $relations['omitted'];
-			$response['diagnostics'] = Intelligence_Wiki_Public_Read_Policy::omission_diagnostics( $relations['omitted'] );
+
+		$omitted = Intelligence_Wiki_Public_Read_Policy::reportable_omitted( $relations['omitted'] );
+		if ( $omitted > 0 ) {
+			$response['omitted']     = $omitted;
+			$response['diagnostics'] = Intelligence_Wiki_Public_Read_Policy::omission_diagnostics( $omitted );
 		}
 
 		return $response;

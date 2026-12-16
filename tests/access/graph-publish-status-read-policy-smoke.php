@@ -36,6 +36,7 @@ if ( ! defined( 'ARRAY_A' ) ) {
 class WP_Post {
 	public int $ID;
 	public string $post_type         = 'wiki';
+	public string $post_password     = '';
 	public string $post_title;
 	public string $post_name;
 	public string $post_status       = 'publish';
@@ -329,6 +330,7 @@ $GLOBALS['intel_posts']   = array(
 	21 => new WP_Post( array( 'ID' => 21, 'post_title' => 'Acme Roadmap', 'post_name' => 'roadmap', 'post_parent' => 20, 'post_content' => 'The Acme roadmap runs on the Acme platform.' ) ),
 	22 => new WP_Post( array( 'ID' => 22, 'post_title' => 'Acme Next Steps', 'post_name' => 'next-steps', 'post_status' => 'draft', 'post_parent' => 20, 'post_content' => 'Acme plans the Quasar deal.' ) ),
 	23 => new WP_Post( array( 'ID' => 23, 'post_title' => 'Acme Partners', 'post_name' => 'partners', 'post_parent' => 20, 'post_content' => 'Acme partners with Nimbus.' ) ),
+	24 => new WP_Post( array( 'ID' => 24, 'post_title' => 'Acme Vault', 'post_name' => 'vault', 'post_parent' => 20, 'post_password' => 'hunter2', 'post_content' => 'Acme vault figures.' ) ),
 );
 
 $root = dirname( __DIR__, 2 );
@@ -398,6 +400,7 @@ $page_ids = array_map( 'intval', array_column( (array) ( $dry_run['pages'] ?? ar
 intel_status_assert( ! empty( $dry_run['success'] ), 'dry-run succeeds for the configured root' );
 intel_status_assert( in_array( 21, $page_ids, true ) && in_array( 23, $page_ids, true ), 'dry-run lists published pages as candidates' );
 intel_status_assert( ! in_array( 22, $page_ids, true ), 'dry-run does not list the draft page as a candidate' );
+intel_status_assert( ! in_array( 24, $page_ids, true ), 'dry-run does not list the password-protected page as a candidate' );
 
 // Graph rows as left by an extraction that also indexed the draft page.
 $store = 'Intelligence_Wiki_Graph_Store';
@@ -465,7 +468,7 @@ intel_status_assert( in_array( 'acme-roadmap', $node_ids, true ) && in_array( 'n
 intel_status_assert( in_array( 'runs-on', $predicates, true ) && in_array( 'partners-with', $predicates, true ), 'graph keeps edges extracted from published pages' );
 intel_status_assert( ! in_array( 'blocked-by', $predicates, true ), 'edge between public entities extracted from the draft page is dropped' );
 intel_status_assert( 'acme-platform' === ( $platform['id'] ?? '' ) && 0 === $platform['page_id'] && '' === $platform['page_url'], 'shared entity kept without the draft page ID or URL' );
-intel_status_assert( ( $graph['omitted'] ?? 0 ) > 0, 'graph reports a bounded omission count' );
+intel_status_assert( ! isset( $graph['omitted'] ) && ! isset( $graph['diagnostics'] ), 'graph does not report omission counts to anonymous callers' );
 
 $related = Intelligence_Wiki_Graph_Related_Entities_Ability::execute( array( 'root' => 'acme', 'entity' => 'quasar' ) );
 intel_status_assert( false === $related['success'] && 'Entity not found in root.' === $related['message'], 'draft-only entity is reported as not found' );
@@ -518,5 +521,11 @@ $relation_count = count( $GLOBALS['wpdb']->relations );
 do_action( 'transition_post_status', 'publish', 'publish', $GLOBALS['intel_posts'][21] );
 do_action( 'transition_post_status', 'draft', 'publish', new WP_Post( array( 'ID' => 21, 'post_type' => 'post', 'post_title' => 'x', 'post_name' => 'x', 'post_parent' => 0, 'post_content' => '' ) ) );
 intel_status_assert( count( $GLOBALS['wpdb']->relations ) === $relation_count, 'published page rows untouched' );
+
+echo "\n[a published page gaining a password has its rows pruned]\n";
+$before                                   = clone $GLOBALS['intel_posts'][21];
+$GLOBALS['intel_posts'][21]->post_password = 'hunter2';
+do_action( 'post_updated', 21, $GLOBALS['intel_posts'][21], $before );
+intel_status_assert( ! in_array( 21, array_map( 'intval', array_column( $GLOBALS['wpdb']->relations, 'page_id' ) ), true ), 'setting a password prunes relations sourced from the page' );
 
 echo "\nAll graph publish-status read policy smoke tests passed.\n";

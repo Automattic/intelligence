@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * Removes graph facts extracted from a wiki page once that page leaves the
- * published state, is trashed, or is deleted.
+ * published state, gains a password, is trashed, or is deleted.
  */
 class Intelligence_Wiki_Graph_Page_Lifecycle {
 
@@ -20,6 +20,7 @@ class Intelligence_Wiki_Graph_Page_Lifecycle {
 	 */
 	public static function register(): void {
 		add_action( 'transition_post_status', array( __CLASS__, 'on_transition_post_status' ), 10, 3 );
+		add_action( 'post_updated', array( __CLASS__, 'on_post_updated' ), 10, 3 );
 		add_action( 'trashed_post', array( __CLASS__, 'on_page_removed' ) );
 		add_action( 'before_delete_post', array( __CLASS__, 'on_page_removed' ) );
 	}
@@ -40,6 +41,27 @@ class Intelligence_Wiki_Graph_Page_Lifecycle {
 		}
 
 		self::prune_page( (int) $post->ID );
+	}
+
+	/**
+	 * Prune graph rows when a published wiki page becomes password-protected.
+	 *
+	 * Extraction skips password-protected pages, so facts extracted before the
+	 * password was set are removed.
+	 *
+	 * @param int          $post_id     Post ID.
+	 * @param WP_Post|null $post_after  Post after the update.
+	 * @param WP_Post|null $post_before Post before the update.
+	 */
+	public static function on_post_updated( $post_id, $post_after, $post_before ): void {
+		if ( ! $post_after instanceof \WP_Post || 'wiki' !== $post_after->post_type || '' === (string) $post_after->post_password ) {
+			return;
+		}
+		if ( $post_before instanceof \WP_Post && '' !== (string) $post_before->post_password ) {
+			return;
+		}
+
+		self::prune_page( (int) $post_id );
 	}
 
 	/**

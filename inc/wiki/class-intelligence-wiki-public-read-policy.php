@@ -351,14 +351,37 @@ class Intelligence_Wiki_Public_Read_Policy {
 	}
 
 	/**
+	 * Whether the current principal may receive omission counts and access
+	 * diagnostics for results it cannot read.
+	 *
+	 * Counts of omitted results depend on the caller's query, so they are only
+	 * reported to principals that may read restricted and non-public pages.
+	 */
+	public static function can_see_omitted_results(): bool {
+		return self::can_read_non_public_statuses();
+	}
+
+	/**
+	 * Omitted-result count safe to report to the current principal.
+	 *
+	 * @param int $omitted Number of results dropped by the read policy.
+	 * @return int The count for privileged principals, otherwise 0.
+	 */
+	public static function reportable_omitted( int $omitted ): int {
+		return $omitted > 0 && self::can_see_omitted_results() ? $omitted : 0;
+	}
+
+	/**
 	 * Bounded diagnostic describing restricted items omitted from a response.
 	 *
-	 * Reports a count only — never titles, IDs, or snippets of omitted items.
+	 * Reports a count only — never titles, IDs, or snippets of omitted items —
+	 * and only to principals allowed to see omissions.
 	 *
 	 * @param int $omitted Number of omitted items.
 	 * @return array<int,array<string,mixed>> Empty when nothing was omitted.
 	 */
 	public static function omission_diagnostics( int $omitted ): array {
+		$omitted = self::reportable_omitted( $omitted );
 		if ( $omitted <= 0 ) {
 			return array();
 		}
@@ -487,27 +510,73 @@ class Intelligence_Wiki_Public_Read_Policy {
 	/**
 	 * Whether the current principal may receive one wiki post in a read result.
 	 *
-	 * Shared result policy for the read-only wiki abilities: principals that
-	 * cannot read non-public statuses only receive published posts, and every
-	 * principal is held to the per-item source-provenance decision. Pass the
-	 * status when it is already known to avoid reloading the post.
+	 * Shared result policy for every wiki read path that emits page content or
+	 * page references (titles, slugs, IDs, URLs): principals that cannot read
+	 * non-public statuses only receive published posts that are not
+	 * password-protected (unless their password cookie unlocks the post), and
+	 * every principal is held to the per-item source-provenance decision. Pass
+	 * the status (and the post or row, when loaded) to avoid reloading it.
 	 *
-	 * @param int         $post_id Wiki post ID.
-	 * @param string|null $status  Known post status, or null to load it.
+	 * @param int                $post_id Wiki post ID.
+	 * @param string|null        $status  Known post status, or null to load it.
+	 * @param WP_Post|array|null $post    Loaded post or row, when available.
 	 * @return bool
 	 */
-	public static function can_read_wiki_result( int $post_id, ?string $status = null ): bool {
+	public static function can_read_wiki_result( int $post_id, ?string $status = null, $post = null ): bool {
 		if ( ! self::can_read_non_public_statuses() ) {
 			if ( null === $status ) {
-				$post   = $post_id > 0 && function_exists( 'get_post' ) ? get_post( $post_id ) : null;
+				$post   = $post instanceof WP_Post ? $post : self::load_post( $post_id );
 				$status = $post instanceof WP_Post ? (string) $post->post_status : '';
 			}
-			if ( 'publish' !== $status ) {
+			if ( 'publish' !== $status || self::is_password_locked( $post_id, $post ) ) {
 				return false;
 			}
 		}
 
 		return self::can_read_wiki_post_sources( $post_id );
+	}
+
+	/**
+	 * Whether a wiki post is password-protected and not unlocked for the
+	 * current request.
+	 *
+	 * Rows that carry a `post_password` column are decided without loading the
+	 * post; otherwise the post is loaded.
+	 *
+	 * @param int                $post_id Wiki post ID.
+	 * @param WP_Post|array|null $post    Loaded post or row, when available.
+	 */
+	private static function is_password_locked( int $post_id, $post = null ): bool {
+		if ( is_array( $post ) && array_key_exists( 'post_password', $post ) ) {
+			$password = (string) $post['post_password'];
+			$post     = null;
+		} else {
+			$post     = $post instanceof WP_Post ? $post : self::load_post( $post_id );
+			$password = $post instanceof WP_Post ? (string) $post->post_password : '';
+		}
+
+		if ( '' === $password ) {
+			return false;
+		}
+
+		if ( ! function_exists( 'post_password_required' ) ) {
+			return true;
+		}
+
+		$post = $post instanceof WP_Post ? $post : self::load_post( $post_id );
+
+		return ! $post instanceof WP_Post || post_password_required( $post );
+	}
+
+	/**
+	 * Load a post by ID when the WordPress API is available.
+	 *
+	 * @param int $post_id Post ID.
+	 */
+	private static function load_post( int $post_id ): ?WP_Post {
+		$post = $post_id > 0 && function_exists( 'get_post' ) ? get_post( $post_id ) : null;
+
+		return $post instanceof WP_Post ? $post : null;
 	}
 
 	/**
@@ -536,11 +605,15 @@ class Intelligence_Wiki_Public_Read_Policy {
 		if ( ! empty( $ids ) && function_exists( 'update_meta_cache' ) ) {
 			update_meta_cache( 'post', $ids );
 		}
+		// Rows without a post_password column need their posts for the password check.
+		if ( ! empty( $ids ) && ! self::can_read_non_public_statuses() && function_exists( '_prime_post_caches' ) ) {
+			_prime_post_caches( $ids, false, false );
+		}
 
 		$out     = array();
 		$omitted = 0;
 		foreach ( $rows as $row ) {
-			if ( ! self::can_read_wiki_result( $row[1], $row[2] ) ) {
+			if ( ! self::can_read_wiki_result( $row[1], $row[2], $row[0] ) ) {
 				++$omitted;
 				continue;
 			}

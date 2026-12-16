@@ -787,6 +787,7 @@ class Intelligence_Wiki_Graph_Store {
 	 * @return array{omitted?:int,diagnostics?:array<int,array<string,mixed>>}
 	 */
 	private static function omission_fields( int $omitted ): array {
+		$omitted = Intelligence_Wiki_Public_Read_Policy::reportable_omitted( $omitted );
 		if ( $omitted <= 0 ) {
 			return array();
 		}

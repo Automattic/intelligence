@@ -468,7 +468,9 @@ foreach ( $principals as $label => $principal ) {
 }
 
 echo "\n[mixed responses keep permitted items with bounded diagnostics]\n";
-$GLOBALS['intel_user'] = array( 'id' => 5, 'caps' => array( 'read' ) );
+// Omission counts are reported only to principals holding the read capability;
+// a group-scoped editor still has the restricted page filtered out.
+$GLOBALS['intel_user'] = array( 'id' => 9, 'caps' => array( 'read', 'edit_pages' ), 'groups' => array( 'group-b' ) );
 $list                  = Intelligence_Wiki_List_Ability::execute( array() );
 $list_ids              = array_map( 'intval', array_column( $list['results'], 'id' ) );
 intel_paths_assert( in_array( 21, $list_ids, true ) && ! in_array( 22, $list_ids, true ), 'list keeps the permitted page and drops the restricted one' );

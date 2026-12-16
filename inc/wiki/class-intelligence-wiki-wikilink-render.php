@@ -119,7 +119,8 @@ class Intelligence_Wiki_Wikilink_Render {
 		$slug      = self::normalize_slug( $slug_raw );
 		$target_id = self::resolve_slug( $slug );
 
-		if ( null === $target_id ) {
+		// Targets the reader may not read render exactly like missing ones.
+		if ( null === $target_id || ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_result( $target_id ) ) {
 			$label = '' !== $display ? $display : $slug_raw;
 			/* translators: %s: unresolved wikilink slug */
 			$title_attr = sprintf( __( 'No wiki article for [[%s]]', 'intelligence' ), $slug_raw );

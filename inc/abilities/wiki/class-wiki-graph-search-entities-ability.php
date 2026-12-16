@@ -110,9 +110,11 @@ class Intelligence_Wiki_Graph_Search_Entities_Ability extends Intelligence_Wiki_
 			'entities' => $entities,
 			'count'    => count( $entities ),
 		);
-		if ( $filtered['omitted'] > 0 ) {
-			$response['omitted']     = $filtered['omitted'];
-			$response['diagnostics'] = Intelligence_Wiki_Public_Read_Policy::omission_diagnostics( $filtered['omitted'] );
+
+		$omitted = Intelligence_Wiki_Public_Read_Policy::reportable_omitted( $filtered['omitted'] );
+		if ( $omitted > 0 ) {
+			$response['omitted']     = $omitted;
+			$response['diagnostics'] = Intelligence_Wiki_Public_Read_Policy::omission_diagnostics( $omitted );
 		}
 
 		return $response;
