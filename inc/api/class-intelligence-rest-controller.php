@@ -205,8 +205,12 @@ class Intelligence_Rest_Controller {
 	}
 
 	public static function handle_config_get( WP_REST_Request $request ): WP_REST_Response {
-		$agent_slug = $request->get_param( 'agent_slug' ) ?? '';
-		return new WP_REST_Response( Intelligence_Config::get( $agent_slug ) );
+		$agent_slug = (string) ( $request->get_param( 'agent_slug' ) ?? '' );
+		if ( ! Intelligence_Config::can_access_agent_slug( $agent_slug ) ) {
+			return new WP_REST_Response( array( 'error' => 'You are not allowed to use this agent.' ), 403 );
+		}
+
+		return new WP_REST_Response( Intelligence_Config_Redaction::redact( Intelligence_Config::get( $agent_slug ) ) );
 	}
 
 	public static function handle_config_put( WP_REST_Request $request ): WP_REST_Response {

@@ -79,6 +79,8 @@ class Intelligence_Explain {
 	}
 }
 
+require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-runtime-capabilities.php';
+require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-config.php';
 require_once dirname( __DIR__, 2 ) . '/inc/abilities/class-explain-ability.php';
 require_once dirname( __DIR__, 2 ) . '/inc/cli/class-intelligence-command.php';
 

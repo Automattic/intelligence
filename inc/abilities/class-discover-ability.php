@@ -126,7 +126,15 @@ class Intelligence_DiscoverAbility {
 	 * @return array Discovery result.
 	 */
 	public static function execute( array $input ): array {
-		$agent_slug = $input['agent_slug'] ?? '';
+		$agent_slug  = $input['agent_slug'] ?? '';
+		$agent_error = Intelligence_Config::agent_slug_error( (string) $agent_slug );
+		if ( null !== $agent_error ) {
+			return array(
+				'success' => false,
+				'error'   => $agent_error->get_error_message(),
+			);
+		}
+
 		$config     = Intelligence_Config::get( $agent_slug );
 		$agent_slug = $config['agent_slug'] ?? $agent_slug;
 		$username   = $input['username'] ?? self::owner_login( $agent_slug );

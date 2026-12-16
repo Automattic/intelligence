@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/../class-intelligence-config-values.php';
+require_once __DIR__ . '/../class-intelligence-config-redaction.php';
 
 class Intelligence_UpdateConfigAbility {
 
@@ -164,7 +165,14 @@ class Intelligence_UpdateConfigAbility {
 			$input['subscriptions'] = $parameters['subscriptions'];
 		}
 
-		return self::execute( $input );
+		$result = self::execute( $input );
+
+		// Tool results enter the model context: never include context-server details.
+		if ( isset( $result['config'] ) && is_array( $result['config'] ) ) {
+			$result['config'] = Intelligence_Config_Redaction::tool_projection( $result['config'] );
+		}
+
+		return $result;
 	}
 
 	private function register(): void {
@@ -243,7 +251,15 @@ class Intelligence_UpdateConfigAbility {
 	 * @return array Updated config result.
 	 */
 	public static function execute( array $input ): array {
-		$agent_slug = $input['agent_slug'] ?? '';
+		$agent_slug  = (string) ( $input['agent_slug'] ?? '' );
+		$agent_error = Intelligence_Config::agent_slug_error( $agent_slug );
+		if ( null !== $agent_error ) {
+			return array(
+				'success' => false,
+				'message' => $agent_error->get_error_message(),
+			);
+		}
+
 		$config     = Intelligence_Config::get( $agent_slug );
 		$agent_slug = $config['agent_slug'] ?? $agent_slug;
 		$updated    = false;
@@ -266,6 +282,8 @@ class Intelligence_UpdateConfigAbility {
 		// Handle object keys (e.g. context_servers) — sanitize string values recursively.
 		foreach ( self::allowed_object_keys() as $key ) {
 			if ( array_key_exists( $key, $input ) && is_array( $input[ $key ] ) ) {
+				// Redacted placeholders from a config response keep the stored value.
+				$input[ $key ]  = Intelligence_Config_Redaction::restore( $input[ $key ], $config[ $key ] ?? array() );
 				$config[ $key ] = self::sanitize_object_recursive( $input[ $key ] );
 				if ( 'context_servers' === $key ) {
 					$config[ $key ] = Intelligence_Config_Values::context_servers( $config[ $key ] );
@@ -302,7 +320,7 @@ class Intelligence_UpdateConfigAbility {
 		if ( ! $updated ) {
 			return array(
 				'success' => false,
-				'config'  => $config,
+				'config'  => Intelligence_Config_Redaction::redact( $config ),
 				'message' => 'No recognized config keys provided. Use: team, role, subscriptions, context_servers.',
 			);
 		}
@@ -345,7 +363,7 @@ class Intelligence_UpdateConfigAbility {
 
 		return array(
 			'success' => true,
-			'config'  => $config,
+			'config'  => Intelligence_Config_Redaction::redact( $config ),
 			'message' => 'Config updated.',
 		);
 	}

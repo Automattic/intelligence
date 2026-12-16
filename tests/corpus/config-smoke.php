@@ -84,6 +84,16 @@ class Intelligence_Config {
 		self::$config = array_merge( self::$config, $updates );
 		return true;
 	}
+
+	public static function can_access_agent_slug( string $agent_slug ): bool {
+		unset( $agent_slug );
+		return true;
+	}
+
+	public static function agent_slug_error( string $agent_slug ): ?WP_Error {
+		unset( $agent_slug );
+		return null;
+	}
 }
 
 require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-corpus-config.php';

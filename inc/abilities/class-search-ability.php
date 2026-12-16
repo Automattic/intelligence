@@ -277,6 +277,11 @@ class Intelligence_SearchAbility {
 	 * @return array|WP_Error
 	 */
 	public static function execute( array $input ): array|WP_Error {
+		$agent_error = Intelligence_Config::agent_slug_error( (string) ( $input['agent_slug'] ?? '' ) );
+		if ( null !== $agent_error ) {
+			return $agent_error;
+		}
+
 		$continuation = (string) ( $input['continuation'] ?? '' );
 		if ( '' !== $continuation ) {
 			$result = Intelligence_Search_Remote_Workflow::continue( $continuation, max( 0, min( 20, (int) ( $input['wait'] ?? 0 ) ) ) );

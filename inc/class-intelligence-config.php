@@ -85,6 +85,7 @@ class Intelligence_Config {
 			$config = get_option( self::OPTION_KEY, array() );
 			$config = is_array( $config ) ? $config : array();
 			unset( $updates['agent_slug'] );
+			$updates = self::restore_redacted( $updates, $config );
 			$updated = update_option( self::OPTION_KEY, array_merge( $config, $updates ), false );
 			if ( $updated ) {
 				do_action( 'intelligence_config_updated', $agent_slug, $updates );
@@ -99,6 +100,7 @@ class Intelligence_Config {
 
 		$agent_config = $agent['agent_config'] ?? array();
 		$intelligence = $agent_config['intelligence'] ?? array();
+		$updates      = self::restore_redacted( $updates, $intelligence );
 		$intelligence = array_merge( $intelligence, $updates );
 
 		// Never store agent_slug inside the config — it's the DB key.
@@ -127,6 +129,22 @@ class Intelligence_Config {
 		}
 
 		return $updated;
+	}
+
+	/**
+	 * Keep stored credentials where an update still carries redaction placeholders.
+	 *
+	 * @param array $updates Partial config update.
+	 * @param array $stored  Stored intelligence config.
+	 * @return array
+	 */
+	private static function restore_redacted( array $updates, array $stored ): array {
+		if ( ! class_exists( 'Intelligence_Config_Redaction' ) || ! isset( $updates['context_servers'] ) || ! is_array( $updates['context_servers'] ) ) {
+			return $updates;
+		}
+
+		$updates['context_servers'] = Intelligence_Config_Redaction::restore( $updates['context_servers'], $stored['context_servers'] ?? array() );
+		return $updates;
 	}
 
 	/**
@@ -171,6 +189,86 @@ class Intelligence_Config {
 		$slug   = isset( $config['agent_slug'] ) ? sanitize_key( (string) $config['agent_slug'] ) : '';
 
 		return (string) apply_filters( 'intelligence_default_agent_slug', $slug );
+	}
+
+	/**
+	 * Whether the current principal may target a caller-supplied agent slug.
+	 *
+	 * Entry points (abilities, REST routes, chat tools) call this before an
+	 * explicit `agent_slug` selects another agent's config. Allowed when:
+	 *
+	 * - the slug is empty or the default/current agent (what `resolve_slug('')`
+	 *   would pick anyway);
+	 * - there is no Data Machine agent registry (single-tenant option config,
+	 *   the slug selects nothing);
+	 * - the request runs under WP-CLI (operator shell);
+	 * - the caller holds `manage_options`, or Data Machine agent access to the
+	 *   agent (owner, access grant, or agent manager).
+	 *
+	 * On multisite, an agent scoped to a different site additionally requires
+	 * super admin. Network-wide agents (`site_scope` NULL) belong to every site.
+	 *
+	 * @param string $agent_slug Caller-supplied agent slug.
+	 */
+	public static function can_access_agent_slug( string $agent_slug ): bool {
+		$agent_slug = trim( $agent_slug );
+		if ( '' === $agent_slug ) {
+			return true;
+		}
+
+		$agents_repo = self::agents_repo();
+		if ( ! $agents_repo ) {
+			return true;
+		}
+
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			return true;
+		}
+
+		if ( self::resolve_slug( '' ) === $agent_slug ) {
+			return true;
+		}
+
+		$agent = $agents_repo->get_by_slug( $agent_slug );
+		if ( ! is_array( $agent ) ) {
+			return false;
+		}
+
+		if ( function_exists( 'is_multisite' ) && is_multisite() && ! ( function_exists( 'is_super_admin' ) && is_super_admin() ) ) {
+			$site_scope = $agent['site_scope'] ?? null;
+			if ( null !== $site_scope && '' !== $site_scope && (int) get_current_blog_id() !== (int) $site_scope ) {
+				return false;
+			}
+		}
+
+		if ( current_user_can( 'manage_options' ) ) {
+			return true;
+		}
+
+		$agent_id = (int) ( $agent['agent_id'] ?? 0 );
+		if ( $agent_id > 0 && class_exists( '\DataMachine\Abilities\PermissionHelper' ) ) {
+			return (bool) \DataMachine\Abilities\PermissionHelper::can_access_agent( $agent_id );
+		}
+
+		return false;
+	}
+
+	/**
+	 * Return a WP_Error when the caller may not target the given agent slug.
+	 *
+	 * @param string $agent_slug Caller-supplied agent slug.
+	 * @return WP_Error|null Null when allowed.
+	 */
+	public static function agent_slug_error( string $agent_slug ): ?WP_Error {
+		if ( self::can_access_agent_slug( $agent_slug ) ) {
+			return null;
+		}
+
+		return new WP_Error(
+			'intelligence_agent_forbidden',
+			'You are not allowed to use this agent.',
+			array( 'status' => 403 )
+		);
 	}
 
 	/**
