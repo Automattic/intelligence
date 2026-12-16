@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class Intelligence_Wiki_Graph_Tables {
 
-	private const SCHEMA_VERSION = '1';
+	private const SCHEMA_VERSION = '2';
 	private const OPTION_KEY     = 'intelligence_wiki_graph_schema_version';
 	private const ENTITY_TABLE   = 'intelligence_wiki_graph_entities';
 	private const REL_TABLE      = 'intelligence_wiki_graph_relations';
@@ -46,6 +46,7 @@ class Intelligence_Wiki_Graph_Tables {
 				label text NOT NULL,
 				type varchar(100) NOT NULL DEFAULT 'concept',
 				aliases longtext NULL,
+				contributions longtext NULL,
 				page_id bigint(20) unsigned NOT NULL DEFAULT 0,
 				created_at datetime NOT NULL,
 				updated_at datetime NOT NULL,

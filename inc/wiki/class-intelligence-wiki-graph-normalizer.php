@@ -112,6 +112,101 @@ class Intelligence_Wiki_Graph_Normalizer {
 	}
 
 	/**
+	 * Normalize per-page entity contributions.
+	 *
+	 * Each contribution records the label and aliases one source page wrote for
+	 * an entity, ordered oldest to most recent writer. Page ID 0 holds values
+	 * without a known source page.
+	 *
+	 * @param array $contributions Raw contribution list.
+	 * @return array<int,array{page_id:int,label:string,aliases:array<int,string>}>
+	 */
+	public static function contributions( array $contributions ): array {
+		$out = array();
+		foreach ( $contributions as $contribution ) {
+			if ( ! is_array( $contribution ) ) {
+				continue;
+			}
+			$out = self::add_contribution(
+				$out,
+				(int) ( $contribution['page_id'] ?? 0 ),
+				(string) ( $contribution['label'] ?? '' ),
+				(array) ( $contribution['aliases'] ?? array() )
+			);
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Contributions for an entity row stored before per-page tracking.
+	 *
+	 * The row label belongs to the recorded page. Merged aliases cannot be
+	 * attributed to a page, so they are recorded without one.
+	 *
+	 * @param int    $page_id Recorded page ID.
+	 * @param string $label   Recorded label.
+	 * @param array  $aliases Merged aliases.
+	 * @return array<int,array{page_id:int,label:string,aliases:array<int,string>}>
+	 */
+	public static function legacy_contributions( int $page_id, string $label, array $aliases ): array {
+		$out = self::add_contribution( array(), 0, '', $aliases );
+		return self::add_contribution( $out, $page_id, $label, array( $label ) );
+	}
+
+	/**
+	 * Record one page's label and aliases, making it the most recent writer.
+	 *
+	 * @param array  $contributions Normalized contributions.
+	 * @param int    $page_id       Source page ID.
+	 * @param string $label         Label written by the page.
+	 * @param array  $aliases       Aliases written by the page.
+	 * @return array<int,array{page_id:int,label:string,aliases:array<int,string>}>
+	 */
+	public static function add_contribution( array $contributions, int $page_id, string $label, array $aliases ): array {
+		$page_id  = max( 0, $page_id );
+		$label    = trim( $label );
+		$existing = array();
+		$out      = array();
+		foreach ( $contributions as $contribution ) {
+			if ( (int) $contribution['page_id'] === $page_id ) {
+				$existing = $contribution;
+				continue;
+			}
+			$out[] = $contribution;
+		}
+
+		$aliases = self::merge_aliases( (array) ( $existing['aliases'] ?? array() ), array_map( 'strval', $aliases ), array() );
+		$label   = '' !== $label ? $label : (string) ( $existing['label'] ?? '' );
+		if ( '' === $label && empty( $aliases ) ) {
+			return $out;
+		}
+
+		$out[] = array(
+			'page_id' => $page_id,
+			'label'   => $label,
+			'aliases' => $aliases,
+		);
+
+		return $out;
+	}
+
+	/**
+	 * Union of the labels and aliases recorded by a set of contributions.
+	 *
+	 * @param array $contributions Normalized contributions.
+	 * @return array<int,string>
+	 */
+	public static function contribution_aliases( array $contributions ): array {
+		$values = array();
+		foreach ( $contributions as $contribution ) {
+			$values = array_merge( $values, (array) $contribution['aliases'], array( (string) $contribution['label'] ) );
+		}
+
+		return self::merge_aliases( $values, array(), array() );
+	}
+
+	/**
 	 * Current DB timestamp.
 	 */
 	public static function now(): string {
