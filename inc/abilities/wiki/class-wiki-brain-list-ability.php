@@ -19,7 +19,8 @@ class Intelligence_Wiki_Brain_List_Ability extends Intelligence_Wiki_Ability_Bas
 			'label'               => __( 'List Wiki Brains', 'intelligence' ),
 			'description'         => __( 'List configured wiki brains with root article availability and archive URLs.', 'intelligence' ),
 			'capability'          => Intelligence_Capabilities::read_capability(),
-			'permission_callback' => array( 'Intelligence_Wiki_Public_Read_Policy', 'can_use_public_read_ability' ),
+			// Root IDs, URLs, and article counts are not filtered per article.
+			'permission_callback' => array( 'Intelligence_Wiki_Public_Read_Policy', 'can_use_full_read_ability' ),
 			'input_schema'        => array(
 				'type'                 => 'object',
 				'additionalProperties' => false,

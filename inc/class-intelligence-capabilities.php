@@ -17,6 +17,13 @@ final class Intelligence_Capabilities {
 	public const READ = 'intelligence_read';
 
 	/**
+	 * Reads the published articles of a private wiki, and nothing else.
+	 *
+	 * No role holds it by default; grant it with WordPress's `add_cap()`.
+	 */
+	public const READ_WIKI = 'intelligence_read_wiki';
+
+	/**
 	 * Return the primitive capability required for private read access.
 	 */
 	public static function read_capability(): string {
@@ -53,5 +60,16 @@ final class Intelligence_Capabilities {
 
 		// Preserve access for WordPress editor and administrator roles.
 		return current_user_can( 'edit_pages' );
+	}
+
+	/**
+	 * Whether the current principal may read published wiki articles.
+	 *
+	 * True for everyone who passes can_read(), and for holders of READ_WIKI.
+	 * Use can_read() for drafts, restricted sources, and every other surface.
+	 */
+	public static function can_read_wiki(): bool {
+		return self::can_read()
+			|| ( function_exists( 'current_user_can' ) && current_user_can( self::READ_WIKI ) );
 	}
 }

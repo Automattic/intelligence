@@ -66,16 +66,27 @@ The `intelligence_wiki_visibility` option (filterable through the `intelligence_
 | Surface | `public` | `private` |
 | --- | --- | --- |
 | wp-admin list and editor (`edit_pages`, via `capability_type => page`) | Available | Available |
-| Front-end `/wiki/` singular and archive URLs | Everyone | Logged-in users who can `read_private_pages` or hold the Intelligence read capability; 404 for everyone else |
+| Front-end `/wiki/` singular and archive URLs | Everyone | Logged-in users who can `read_private_pages` or hold the Intelligence read or wiki read capability; 404 for everyone else |
 | Core REST `/wp/v2/wiki` | Everyone (published) | Same principals as the front end; 401 for everyone else |
 | Core search, core sitemaps, nav-menu picker, oEmbed | Included | Excluded |
 | Wiki feeds, embeds, `?p=&post_type=wiki`, `?wiki=<slug>`, `?post_type=wiki` | Everyone | 404 unless authorized |
 | Wiki taxonomies (`wiki_category`, `wiki_tag`): term archives, `/wp/v2/wiki-categories`, `/wp/v2/wiki-tags`, term search, taxonomy sitemaps | Everyone | Same principals as the front end; 404 or 401 for everyone else, and left out of term queries and sitemaps |
-| Intelligence abilities, REST, MCP, and federated search | Public read policy | Intelligence read capability (or `edit_pages`) |
+| Wiki read abilities (read, search, list, tree, timeline, chronology, brain retrieve, brain recent signals, graph search and related), also over MCP, and the REST graph and chronology routes | Public read policy | Intelligence read or wiki read capability (or `edit_pages`) |
+| Every other Intelligence ability and REST route, including federated search and `wiki-brain-list` | Public read policy where a surface supports it, otherwise the Intelligence read capability | Intelligence read capability (or `edit_pages`) |
 
 With `private`, the post type is registered with `public => false`, `exclude_from_search => true`, and `show_in_nav_menus => false`. It stays `publicly_queryable`, so WordPress still parses `/wiki/...` permalinks, and it keeps `show_ui`/`show_in_menu` so the admin menu stays visible. `Intelligence_Wiki_Private_Access` then closes the public paths: unauthorized main queries for the wiki return no rows and resolve to a 404, `/wp/v2/wiki` routes return an authorization error, and the wiki is dropped from core sitemaps and oEmbed. Authorized private views render with the theme's normal wiki templates and blocks, and send `noindex` robots and no-cache headers.
 
-Use `intelligence_private_wiki_viewable` to change who may view the private wiki (it receives the default `read_private_pages` / Intelligence read-cap decision). Use `intelligence_wiki_post_type_args` to adjust registration args.
+Use `intelligence_private_wiki_viewable` to change who may view the private wiki (it receives the default `read_private_pages` / Intelligence read or wiki read capability decision). Use `intelligence_wiki_post_type_args` to adjust registration args.
+
+### Wiki readers
+
+The `intelligence_read_wiki` capability lets someone read a private wiki without the rest of Intelligence. No role has it by default; grant it to a user or role with WordPress:
+
+```php
+get_user_by( 'login', 'sam' )->add_cap( 'intelligence_read_wiki' );
+```
+
+It opens the published wiki: the front end, `/wp/v2/wiki`, the wiki read abilities, and the graph and chronology routes in the table above. Drafts, private-status articles, password-protected content, and articles citing restricted sources stay hidden. Federated search and read, connected sources, corpus, memory, explain, patterns, YouTube, and all writes still need their own capabilities. `wiki-brain-list` also stays on `intelligence_read`, because its article counts include articles a wiki reader cannot open.
 
 ### Wiki taxonomies
 

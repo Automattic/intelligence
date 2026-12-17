@@ -23,7 +23,7 @@ class Intelligence_Corpus_Retrieve_Ability extends Intelligence_Wiki_Ability_Bas
 			'description'         => __( 'Retrieve citation-ready context from available corpus primitives, falling back to local lexical wiki retrieval.', 'intelligence' ),
 			'category'            => 'intelligence-corpus',
 			'capability'          => Intelligence_Capabilities::read_capability(),
-			'permission_callback' => array( 'Intelligence_Wiki_Public_Read_Policy', 'can_use_public_read_ability' ),
+			'permission_callback' => array( 'Intelligence_Wiki_Public_Read_Policy', 'can_use_full_read_ability' ),
 			'input_schema'        => array(
 				'type'       => 'object',
 				'required'   => array( 'query' ),

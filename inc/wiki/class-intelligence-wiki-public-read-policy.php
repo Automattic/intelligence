@@ -70,13 +70,16 @@ class Intelligence_Wiki_Public_Read_Policy {
 	 * Whether the current principal may call read-only public wiki abilities.
 	 *
 	 * Ability execution still clamps non-public statuses separately, so anonymous
-	 * callers can only retrieve published wiki content.
+	 * callers and wiki readers can only retrieve published wiki content.
 	 */
 	public static function can_read_public_wiki_data(): bool {
-		if ( Intelligence_Capabilities::can_read() ) {
-			return true;
-		}
+		return Intelligence_Capabilities::can_read_wiki() || self::is_wiki_data_public();
+	}
 
+	/**
+	 * Whether wiki data is open to visitors without any Intelligence capability.
+	 */
+	private static function is_wiki_data_public(): bool {
 		$visibility = self::get_wiki_visibility();
 		$readable   = false;
 
@@ -644,6 +647,18 @@ class Intelligence_Wiki_Public_Read_Policy {
 	}
 
 	/**
+	 * Ability API permission callback for read-only tools that a wiki-only
+	 * reader may not call on a private wiki.
+	 *
+	 * Used by abilities that reach beyond the wiki or whose results are not
+	 * fully filtered by can_read_wiki_result(). On a public wiki they stay open
+	 * to everyone, like the other read-only tools.
+	 */
+	public static function can_use_full_read_ability(): bool {
+		return Intelligence_Capabilities::can_read() || self::is_wiki_data_public();
+	}
+
+	/**
 	 * Whether the configured wiki corpus visibility is private.
 	 */
 	public static function is_private_wiki(): bool {
@@ -656,7 +671,8 @@ class Intelligence_Wiki_Public_Read_Policy {
 	 * Public visibility keeps the corpus world-readable. Private visibility keeps
 	 * the front end, core REST routes, and embeds readable for logged-in team
 	 * members who can `read_private_pages` (editors/administrators by default)
-	 * or hold the Intelligence read capability; everyone else gets a 404.
+	 * or hold the Intelligence read or wiki read capability; everyone else gets
+	 * a 404.
 	 */
 	public static function can_view_wiki(): bool {
 		if ( ! self::is_private_wiki() ) {
@@ -668,7 +684,7 @@ class Intelligence_Wiki_Public_Read_Policy {
 		}
 
 		$readable = ( function_exists( 'current_user_can' ) && current_user_can( 'read_private_pages' ) )
-			|| Intelligence_Capabilities::can_read();
+			|| Intelligence_Capabilities::can_read_wiki();
 
 		if ( ! function_exists( 'apply_filters' ) ) {
 			return $readable;
@@ -679,7 +695,7 @@ class Intelligence_Wiki_Public_Read_Policy {
 		 *
 		 * Only applied while `intelligence_wiki_visibility` is `private`.
 		 *
-		 * @param bool $readable Default `read_private_pages` / Intelligence read-cap decision.
+		 * @param bool $readable Default `read_private_pages` / Intelligence read or wiki read capability decision.
 		 */
 		return (bool) apply_filters( 'intelligence_private_wiki_viewable', $readable );
 	}
