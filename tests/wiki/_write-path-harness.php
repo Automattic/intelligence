@@ -192,12 +192,30 @@ function delete_option( $key ) {
 	return true;
 }
 
-if ( ! class_exists( 'Intelligence_Wiki_Ability_Base' ) ) {
-	abstract class Intelligence_Wiki_Ability_Base {
+if ( ! function_exists( 'doing_action' ) ) {
+	function doing_action( $hook = null ) { return false; }
+}
+if ( ! function_exists( 'did_action' ) ) {
+	function did_action( $hook ) { return 0; }
+}
+if ( ! function_exists( 'wp_doing_cron' ) ) {
+	function wp_doing_cron() { return false; }
+}
+if ( ! function_exists( 'user_can' ) ) {
+	/**
+	 * Per-user capability double: `$GLOBALS['__user_can']` may hold a
+	 * callable( $user_id, $cap, ...$args ): bool; default allows everything.
+	 */
+	function user_can( $user_id, $cap, ...$args ) {
+		$check = $GLOBALS['__user_can'] ?? null;
+		return is_callable( $check ) ? (bool) $check( (int) $user_id, (string) $cap, ...$args ) : true;
 	}
 }
 
 $wpw_root = dirname( __DIR__, 2 );
+if ( ! class_exists( 'Intelligence_Wiki_Ability_Base' ) ) {
+	require_once $wpw_root . '/inc/abilities/wiki/class-wiki-ability-base.php';
+}
 require_once $wpw_root . '/inc/class-intelligence-capabilities.php';
 require_once $wpw_root . '/inc/class-intelligence-access-provenance.php';
 require_once $wpw_root . '/inc/class-intelligence-runtime-capabilities.php';

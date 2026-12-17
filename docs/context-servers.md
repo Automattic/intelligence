@@ -82,6 +82,10 @@ Without it, stdio servers fail with `command_servers_unavailable`; use a `stream
 
 Saving `command`, `args`, `env` or `proxy` through `PUT /config`, `intelligence/update-config` or agent provisioning requires `manage_network_options` on multisite (`manage_options` on a single site); WP-CLI is always allowed. `proxy` accepts only `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and `ALL_PROXY` (any case), plus the `http`/`https` URL aliases. `env` and spawn-environment names that change how a program or its runtime loads (`PATH`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`, `BASH_ENV`, `PYTHON*` and similar) are rejected on save and dropped at spawn time.
 
+The same rule applies when config is used, not only when Intelligence saves it. For a Data Machine agent, `command`, `args`, `env`, `proxy`, `proxy_url` and `auth_provider` are honoured only when the agent owner holds `manage_network_options` on multisite (`manage_options` on a single site). Otherwise those fields are ignored and listed under `restricted_fields`, whoever runs the request, WP-CLI included. Having access to an agent, including owning it, does not lift this. The `intelligence_agent_allows_privileged_servers` filter can override the decision for each agent.
+
+On multisite, adding an `auth_provider`, or changing where a server that uses one points, also requires `manage_network_options`. Config responses show credentials as `[redacted]`. Saving that placeholder back keeps the stored value only while the server still has the same `transport`, `url`, `host`, `command`, `args` and `proxy`. If any of those change, the stored credential is dropped and has to be entered again.
+
 With shell access, Intelligence starts `bin/mcp-bridge.mjs` (Node.js) per server key. The bridge listens on a local TCP port, starts one upstream MCP process per connected PHP client, and keeps a few processes warm so later requests skip the startup cost. If the bridge cannot start, Intelligence falls back to a direct stdio process for that request.
 
 | Bridge flag | Default | Meaning |

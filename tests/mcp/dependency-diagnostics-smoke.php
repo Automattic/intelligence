@@ -12,6 +12,10 @@ define( 'INTELLIGENCE_PLUGIN_DIR', dirname( __DIR__, 2 ) . '/' );
 define( 'INTELLIGENCE_VERSION', 'test' );
 
 class Intelligence_Config {
+	public static function allows_privileged_servers( string $agent_slug = '' ): bool {
+		unset( $agent_slug );
+		return true;
+	}
 	public static array $config = array();
 
 	public static function get( string $agent_slug = '' ): array {

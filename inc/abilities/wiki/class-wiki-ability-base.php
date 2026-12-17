@@ -172,7 +172,7 @@ abstract class Intelligence_Wiki_Ability_Base {
 					'input_schema'        => $input_schema,
 					'output_schema'       => $output_schema,
 					'execute_callback'    => static function ( array $input ): array {
-						$result = static::execute( $input );
+						$result = null !== static::write_targets() ? static::execute_as_caller( $input ) : static::execute( $input );
 						if ( false !== ( static::config()['annotations']['readonly'] ?? true ) ) {
 							return $result;
 						}
@@ -233,14 +233,30 @@ abstract class Intelligence_Wiki_Ability_Base {
 		add_filter(
 			'datamachine_tools',
 			static function ( array $tools ): array {
-				$tools[ static::TOOL_NAME ] = array(
+				$entry = array(
 					'_callable' => array( static::class, 'get_tool_definition' ),
 					'modes'     => array( 'pipeline', 'chat' ),
 					'ability'   => static::NAME,
 				);
+				// Wiki write tools are opt-in for pipeline AI steps: a step
+				// must name them (enabled_tools / allow policy) to get them.
+				if ( static::is_write_tool() ) {
+					$entry['requires_pipeline_opt_in'] = true;
+				}
+				$tools[ static::TOOL_NAME ] = $entry;
 				return $tools;
 			}
 		);
+	}
+
+	/**
+	 * Whether this ability changes wiki content (annotations.readonly false).
+	 *
+	 * @return bool
+	 */
+	public static function is_write_tool(): bool {
+		$config = static::config();
+		return false === ( $config['annotations']['readonly'] ?? true );
 	}
 
 	/**
@@ -271,6 +287,13 @@ abstract class Intelligence_Wiki_Ability_Base {
 			$definition['runtime'] = array(
 				'duplicate_policy' => 'repeatable',
 			);
+		}
+
+		// Classify write tools so pipeline opt-in and autonomous-principal
+		// tool filters treat them as write-capable.
+		if ( static::is_write_tool() ) {
+			$definition['mutating']                 = true;
+			$definition['requires_pipeline_opt_in'] = true;
 		}
 
 		if ( ! empty( $tool['required'] ) ) {
@@ -308,12 +331,87 @@ abstract class Intelligence_Wiki_Ability_Base {
 				);
 			}
 		}
-		$result = static::execute( $parameters );
+		$result = null !== $targets && ! self::is_system_context() ? static::execute_as_caller( $parameters ) : static::execute( $parameters );
 		return array(
 			'success'   => ! empty( $result['success'] ),
 			'data'      => $result,
 			'tool_name' => static::TOOL_NAME,
 		);
+	}
+
+	/**
+	 * Users whose per-article write capabilities apply to the running execute().
+	 *
+	 * Pushed by the ability and tool entry points; empty for internal callers
+	 * (CLI, cron, pipelines, pending-action apply), which are authorized at
+	 * their own entry point.
+	 *
+	 * @var int[]
+	 */
+	private static array $caller_stack = array();
+
+	/**
+	 * Run execute() on behalf of the current user.
+	 *
+	 * Abilities that resolve their write target inside execute() (for
+	 * example by title, provenance, or generated identity) call
+	 * {@see authorize_resolved_write()} once the target is known.
+	 *
+	 * @param array $input Ability input.
+	 * @return array
+	 */
+	protected static function execute_as_caller( array $input ): array {
+		self::$caller_stack[] = (int) get_current_user_id();
+		try {
+			return static::execute( $input );
+		} finally {
+			array_pop( self::$caller_stack );
+		}
+	}
+
+	/**
+	 * Authorize a write against the article and parent execute() resolved.
+	 *
+	 * A no-op for internal callers. For ability and tool calls, requires
+	 * `edit_post` on the resolved existing article and on an existing write
+	 * parent, and `publish_pages` when the write changes the article to a
+	 * public or private status.
+	 *
+	 * @param \WP_Post|null $existing     Existing article the write updates, if any.
+	 * @param string        $final_status Status the write will store.
+	 * @param int           $parent_id    Existing parent the article is placed under (0 for none).
+	 * @return true|\WP_Error
+	 */
+	protected static function authorize_resolved_write( ?\WP_Post $existing, string $final_status, int $parent_id = 0 ) {
+		if ( empty( self::$caller_stack ) ) {
+			return true;
+		}
+		$user_id = (int) end( self::$caller_stack );
+		$can     = static fn( string $cap, ...$args ): bool => $user_id > 0 ? user_can( $user_id, $cap, ...$args ) : current_user_can( $cap, ...$args );
+
+		if ( $existing instanceof \WP_Post && ! $can( 'edit_post', (int) $existing->ID ) ) {
+			return new \WP_Error(
+				'intelligence_forbidden',
+				sprintf( 'You are not allowed to edit wiki article #%d.', (int) $existing->ID )
+			);
+		}
+
+		if ( $parent_id > 0 && ( ! $existing instanceof \WP_Post || (int) $existing->post_parent !== $parent_id ) && ! $can( 'edit_post', $parent_id ) ) {
+			return new \WP_Error(
+				'intelligence_forbidden',
+				sprintf( 'You are not allowed to place articles under wiki article #%d.', $parent_id )
+			);
+		}
+
+		$stored = $existing instanceof \WP_Post ? (string) $existing->post_status : '';
+		if ( $final_status !== $stored && in_array( $final_status, array( 'publish', 'future', 'private' ), true ) && ! $can( 'publish_pages' ) ) {
+			return new \WP_Error(
+				'intelligence_forbidden',
+				sprintf( 'You are not allowed to set wiki articles to %s.', $final_status )
+			);
+		}
+
+		return true;
 	}
 
 	/**

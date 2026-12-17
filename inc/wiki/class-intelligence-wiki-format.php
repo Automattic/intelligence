@@ -154,7 +154,8 @@ class Intelligence_Wiki_Format {
 	 * importers run as privileged users, so core's unfiltered_html
 	 * gate does not filter them; this applies the allowlist to every
 	 * wiki write instead. See {@see sanitize_markdown()} for what is
-	 * kept intact.
+	 * kept intact. Titles are reduced to plain text and excerpts to the
+	 * post allowlist on the same pass.
 	 *
 	 * @param array $data    Sanitized post data destined for wp_posts.
 	 * @param array $postarr Original wp_insert_post() array.
@@ -166,18 +167,59 @@ class Intelligence_Wiki_Format {
 		if ( ( $data['post_type'] ?? '' ) !== self::POST_TYPE ) {
 			return $data;
 		}
+
+		// Titles and excerpts are rendered by themes and core blocks
+		// without escaping, so they get the same treatment whatever
+		// capability the writing user holds. All fields arrive slashed.
+		foreach ( array( 'post_title', 'post_excerpt' ) as $field ) {
+			$value = (string) ( $data[ $field ] ?? '' );
+			if ( '' === $value || ! str_contains( $value, '<' ) ) {
+				continue;
+			}
+			$raw   = wp_unslash( $value );
+			$clean = 'post_title' === $field ? self::sanitize_title_text( $raw ) : self::sanitize_excerpt( $raw );
+			if ( $clean !== $raw ) {
+				$data[ $field ] = wp_slash( $clean );
+			}
+		}
+
 		$content = (string) ( $data['post_content'] ?? '' );
 		if ( '' === $content || ! str_contains( $content, '<' ) ) {
 			return $data;
 		}
 
-		// post_content arrives slashed.
 		$raw   = wp_unslash( $content );
 		$clean = self::sanitize_markdown( $raw );
 		if ( $clean !== $raw ) {
 			$data['post_content'] = wp_slash( $clean );
 		}
 		return $data;
+	}
+
+	/**
+	 * Restrict a wiki title to plain text.
+	 *
+	 * @param string $title Raw (unslashed) title.
+	 * @return string Title with every tag removed.
+	 */
+	public static function sanitize_title_text( string $title ): string {
+		if ( ! str_contains( $title, '<' ) ) {
+			return $title;
+		}
+		return wp_strip_all_tags( $title );
+	}
+
+	/**
+	 * Restrict a wiki excerpt to the post HTML allowlist.
+	 *
+	 * @param string $excerpt Raw (unslashed) excerpt.
+	 * @return string
+	 */
+	public static function sanitize_excerpt( string $excerpt ): string {
+		if ( ! str_contains( $excerpt, '<' ) ) {
+			return $excerpt;
+		}
+		return wp_kses_post( $excerpt );
 	}
 
 	/**

@@ -23,6 +23,18 @@ class Intelligence_Command_Server_Policy {
 	public const PROCESS_FIELDS = array( 'command', 'args', 'env', 'proxy', 'proxy_url' );
 
 	/**
+	 * Server fields honoured at runtime only when the agent config author is
+	 * allowed to manage process fields: they start processes, route traffic or
+	 * attach site-level Data Machine credentials.
+	 */
+	public const PRIVILEGED_RUNTIME_FIELDS = array( 'command', 'args', 'env', 'proxy', 'proxy_url', 'auth_provider' );
+
+	/**
+	 * Server fields that decide where a server's requests (and credentials) go.
+	 */
+	public const DESTINATION_FIELDS = array( 'transport', 'url', 'host', 'command', 'args', 'proxy', 'proxy_url' );
+
+	/**
 	 * Proxy map keys config may set. Only the `*_PROXY` names reach a child
 	 * environment; `http`/`https` are URL aliases for the HTTP transport.
 	 */
@@ -225,6 +237,101 @@ class Intelligence_Command_Server_Policy {
 	}
 
 	/**
+	 * Whether a user may author privileged context-server fields.
+	 *
+	 * Mirrors can_manage_process_fields() for a stored principal: multisite
+	 * requires `manage_network_options`, single site `manage_options`.
+	 *
+	 * @param int $user_id User ID.
+	 */
+	public static function user_can_manage_process_fields( int $user_id ): bool {
+		if ( $user_id <= 0 || ! function_exists( 'user_can' ) ) {
+			return false;
+		}
+		if ( function_exists( 'is_multisite' ) && is_multisite() ) {
+			return user_can( $user_id, 'manage_network_options' );
+		}
+
+		return user_can( $user_id, 'manage_options' );
+	}
+
+	/**
+	 * Drop privileged fields from servers whose config author is not trusted.
+	 *
+	 * Applied where config is consumed, so config written outside
+	 * Intelligence's validated save path (for example an agent created
+	 * through another plugin) cannot start processes, set proxies or
+	 * forward Data Machine auth-provider credentials. Each restricted server
+	 * lists the dropped fields under `restricted_fields`.
+	 *
+	 * @param array $servers Context-server map.
+	 * @return array
+	 */
+	public static function restrict_untrusted_servers( array $servers ): array {
+		foreach ( $servers as $key => $server ) {
+			if ( ! is_array( $server ) ) {
+				unset( $servers[ $key ] );
+				continue;
+			}
+			$dropped = array();
+			foreach ( self::PRIVILEGED_RUNTIME_FIELDS as $field ) {
+				if ( '' !== self::field_signature( $server, $field ) ) {
+					$dropped[] = $field;
+				}
+				unset( $server[ $field ] );
+			}
+			if ( ! empty( $dropped ) ) {
+				$server['restricted_fields'] = $dropped;
+			}
+			$servers[ $key ] = $server;
+		}
+
+		return $servers;
+	}
+
+	/**
+	 * Explain why a restricted server cannot connect.
+	 */
+	public static function restricted_server_message(): string {
+		return 'This agent\'s context server command, proxy and auth_provider settings are ignored because the agent owner cannot manage them (manage_options, or manage_network_options on multisite). Save the server through Intelligence settings as an administrator.';
+	}
+
+	/**
+	 * Whether a server's destination differs from its stored version.
+	 *
+	 * Empty values match absent ones; an empty transport matches `stdio`.
+	 *
+	 * @param mixed $before Stored server.
+	 * @param mixed $after  Candidate server.
+	 */
+	public static function destination_changed( $before, $after ): bool {
+		$before = is_array( $before ) ? $before : array();
+		$after  = is_array( $after ) ? $after : array();
+		foreach ( self::DESTINATION_FIELDS as $field ) {
+			if ( self::destination_signature( $before, $field ) !== self::destination_signature( $after, $field ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Comparison value for a destination field.
+	 *
+	 * @param array  $server Server config.
+	 * @param string $field  Field name.
+	 */
+	private static function destination_signature( array $server, string $field ): string {
+		if ( 'transport' === $field ) {
+			$transport = is_scalar( $server['transport'] ?? null ) ? strtolower( trim( (string) $server['transport'] ) ) : '';
+			return '' === $transport ? 'stdio' : $transport;
+		}
+
+		return self::field_signature( $server, $field );
+	}
+
+	/**
 	 * Validate a context_servers write against the stored servers.
 	 *
 	 * @param mixed $existing Stored context_servers map.
@@ -249,6 +356,21 @@ class Intelligence_Command_Server_Policy {
 				unset( $value );
 				if ( self::is_denied_env_key( $key ) ) {
 					return sprintf( 'Context server env key "%s" is not allowed.', is_string( $key ) ? $key : (string) $key );
+				}
+			}
+		}
+
+		if ( ! self::can_manage_process_fields() ) {
+			foreach ( $incoming as $key => $server ) {
+				if ( ! is_array( $server ) || '' === self::field_signature( $server, 'auth_provider' ) ) {
+					continue;
+				}
+				$before = is_array( $existing[ $key ] ?? null ) ? $existing[ $key ] : null;
+				if ( null === $before
+					|| self::field_signature( $before, 'auth_provider' ) !== self::field_signature( $server, 'auth_provider' )
+					|| self::destination_changed( $before, $server )
+				) {
+					return 'Adding a context server auth_provider, or changing the destination of a server that uses one, requires network administrator access on multisite (manage_network_options).';
 				}
 			}
 		}

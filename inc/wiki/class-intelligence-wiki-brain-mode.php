@@ -30,7 +30,6 @@ final class Intelligence_Wiki_Brain_Mode {
 		'wiki_read',
 		'wiki_list',
 		'wiki_search',
-		'wiki_observe',
 		'wiki_chronology',
 		'wiki_timeline',
 		'wiki_brain_list',

@@ -103,6 +103,59 @@ final class Intelligence_Config_Redaction {
 	}
 
 	/**
+	 * Restore stored credentials into a context_servers map, per server.
+	 *
+	 * A placeholder keeps the stored value only while the server still points
+	 * at the same destination (transport, url, host, command, args, proxy).
+	 * When the destination changed, or the server key is new, placeholders
+	 * are dropped and the credential must be entered again.
+	 *
+	 * @param mixed $incoming Incoming context_servers map.
+	 * @param mixed $stored   Stored context_servers map.
+	 * @return mixed
+	 */
+	public static function restore_servers( $incoming, $stored ) {
+		if ( ! is_array( $incoming ) ) {
+			return $incoming;
+		}
+		if ( ! class_exists( 'Intelligence_Command_Server_Policy' ) ) {
+			require_once __DIR__ . '/class-intelligence-command-server-policy.php';
+		}
+
+		$stored = is_array( $stored ) ? $stored : array();
+		foreach ( $incoming as $key => $server ) {
+			$before = is_array( $stored[ $key ] ?? null ) ? $stored[ $key ] : null;
+			if ( null !== $before && is_array( $server ) && self::destination_changed( $before, $server ) ) {
+				$before = null;
+			}
+			$incoming[ $key ] = self::restore( $server, $before );
+		}
+
+		return $incoming;
+	}
+
+	/**
+	 * Whether a submitted server points somewhere other than its stored version.
+	 *
+	 * Destination fields may themselves carry placeholders (URL credentials,
+	 * `--token=` arguments): those compare against the stored value with the
+	 * placeholders restored at the same path.
+	 *
+	 * @param array $before Stored server.
+	 * @param array $after  Submitted server.
+	 */
+	private static function destination_changed( array $before, array $after ): bool {
+		$compare = $after;
+		foreach ( Intelligence_Command_Server_Policy::DESTINATION_FIELDS as $field ) {
+			if ( array_key_exists( $field, $compare ) ) {
+				$compare[ $field ] = self::restore( $compare[ $field ], $before[ $field ] ?? null );
+			}
+		}
+
+		return Intelligence_Command_Server_Policy::destination_changed( $before, $compare );
+	}
+
+	/**
 	 * Restore stored values wherever the incoming value still holds the placeholder.
 	 *
 	 * Walks the incoming value alongside the stored one. A string containing

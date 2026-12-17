@@ -266,6 +266,7 @@ if ( ! class_exists( 'Intelligence_Wiki_Ability_Base' ) ) {
 	abstract class Intelligence_Wiki_Ability_Base {
 		abstract protected static function config(): array;
 		abstract public static function execute( array $input ): array;
+		protected static function authorize_resolved_write( ?WP_Post $existing, string $final_status, int $parent_id = 0 ) { unset( $existing, $final_status, $parent_id ); return true; }
 	}
 }
 
