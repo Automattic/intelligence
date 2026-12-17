@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.6] - 2026-12-17
+
+### Changed
+- Harden wiki read surfaces, context-server trust, and wiki write paths
+
 ## [1.1.5] - 2026-12-16
 
 ### Fixed
