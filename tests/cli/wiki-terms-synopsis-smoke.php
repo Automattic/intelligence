@@ -20,6 +20,7 @@ $expected     = array(
 	'create'     => $term_options,
 	'update'     => $term_options,
 	'upsert'     => $term_options,
+	'add_document' => $term_options,
 	'list'       => array( 'terms' ),
 	'search'     => array( 'terms' ),
 	'chronology' => array( 'terms' ),

@@ -125,7 +125,7 @@ abstract class Intelligence_Wiki_Ability_Base {
 	 * @since 1.0.0
 	 */
 	private static function taxonomy_properties(): array {
-		$write = in_array( static::NAME, array( 'intelligence/wiki-create', 'intelligence/wiki-update', 'intelligence/wiki-upsert' ), true );
+		$write = in_array( static::NAME, array( 'intelligence/wiki-create', 'intelligence/wiki-update', 'intelligence/wiki-upsert', 'intelligence/wiki-add-document' ), true );
 		$read  = in_array( static::NAME, array( 'intelligence/wiki-list', 'intelligence/wiki-search', 'intelligence/wiki-chronology' ), true );
 		return $write || $read ? Intelligence_Wiki_Helpers::term_properties( $write ) : array();
 	}
@@ -572,8 +572,9 @@ abstract class Intelligence_Wiki_Ability_Base {
 	 *                       (meta cap for it, default `edit_post`), `parent`
 	 *                       (input key naming the new parent), `status` (input key
 	 *                       for the requested status), `create_status` (true when
-	 *                       a new article gets the default status), `batch` (input
-	 *                       key holding a list of target/parent items).
+	 *                       a new article gets the default status), `attachment` (input
+	 *                       key naming a media library file the write reads), `batch`
+	 *                       (input key holding a list of target/parent items).
 	 * @param int   $user_id Optional user to check instead of the current user.
 	 * @return true|\WP_Error
 	 */
@@ -591,6 +592,14 @@ abstract class Intelligence_Wiki_Ability_Base {
 				}
 			}
 			return true;
+		}
+
+		$attachment_id = (int) ( $input[ (string) ( $targets['attachment'] ?? '' ) ] ?? 0 );
+		if ( $attachment_id > 0 && 'attachment' === get_post_type( $attachment_id ) && ! $can( 'read_post', $attachment_id ) ) {
+			return new \WP_Error(
+				'intelligence_forbidden',
+				sprintf( 'You are not allowed to read attachment #%d.', $attachment_id )
+			);
 		}
 
 		$target_id = 0;

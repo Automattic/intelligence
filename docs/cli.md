@@ -102,6 +102,7 @@ wp intelligence wiki create "Article Title" --parent=notes --file=body.md
 wp intelligence wiki read article-slug
 wp intelligence wiki update article-slug --file=updated.md
 wp intelligence wiki upsert "Article Title" --parent=acme/topic --file=body.md
+wp intelligence wiki add-document 123 --parent=handbook
 wp intelligence wiki append running-log --content="- new entry"
 wp intelligence wiki patch article --find-file=before.md --replace-file=after.md
 wp intelligence wiki replace-section article --heading="## Status" --file=status.md

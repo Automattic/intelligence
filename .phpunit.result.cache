@@ -1,0 +1,1 @@
+{"version":1,"defects":[],"times":{"WikiMutationAbilityTest::test_registered_create_ability_executes_success_and_rejection_contracts":0.013,"WikiMutationAbilityTest::test_registered_move_and_batch_abilities_validate_preview_and_typed_item_results":0.013,"WikiMutationAbilityTest::test_registered_write_abilities_reject_unknown_input_keys":0.011}}

@@ -886,7 +886,7 @@ class Intelligence_Wiki_Provenance {
 		$source_id = self::clean_string( $record['source_id'] ?? $record['id'] ?? '' );
 		$url       = self::clean_url( $record['url'] ?? $record['source_url'] ?? '' );
 
-		return array(
+		$normalized = array(
 			'provider'          => $provider,
 			'source_id'         => $source_id,
 			'url'               => $url,
@@ -907,6 +907,16 @@ class Intelligence_Wiki_Provenance {
 			'confidence'        => self::normalize_confidence( $record['confidence'] ?? null ),
 			'status'            => self::clean_string( $record['status'] ?? $record['source_state'] ?? 'active' ),
 		);
+
+		// Present only on records for a source file.
+		foreach ( array( 'source_hash', 'extraction' ) as $field ) {
+			$value = self::clean_string( $record[ $field ] ?? '' );
+			if ( '' !== $value ) {
+				$normalized[ $field ] = $value;
+			}
+		}
+
+		return $normalized;
 	}
 
 	/**

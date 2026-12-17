@@ -137,7 +137,29 @@ wp intelligence wiki upsert "Daily 2026-04-19" --slug=daily/2026-04-19 --status=
 
 Slug parent refs and slash parent paths auto-create missing intermediate pages as stubs, so generators can write deep trees without creating every parent first. Pipelines call the same behavior through the `intelligence/wiki-upsert` ability and the `wiki_upsert` Data Machine step.
 
-Every wiki write (create, update, append, patch, replace-section, move, move-batch, delete, upsert, observe) works on plain WordPress. With Data Machine active, `upsert` hands the final post write to `datamachine/upsert-post`. Passing `preview=true` to a write ability stages the edit in Data Machine's pending-action review queue; without Data Machine that one option returns `intelligence_data_machine_required` and nothing is written.
+Every wiki write (create, update, append, patch, replace-section, move, move-batch, delete, upsert, add-document, observe) works on plain WordPress. With Data Machine active, `upsert` hands the final post write to `datamachine/upsert-post`. Passing `preview=true` to a write ability stages the edit in Data Machine's pending-action review queue; without Data Machine that one option returns `intelligence_data_machine_required` and nothing is written.
+
+## Documents
+
+`add-document` turns a media library file into one searchable article containing the file's full text and a link to the file. Text from a PDF has a `## Page N` heading before each page, so any passage can be traced to its page in the source.
+
+```bash
+wp intelligence wiki add-document 123 --parent=handbook --terms='wiki_category:policies'
+```
+
+The `intelligence/wiki-add-document` ability does the same with `attachment_id` and optional `title`, `parent`, `status` and `terms`, which mean what they do for `upsert`. It requires `edit_pages` and permission to read the attachment.
+
+The text comes from the first of these that applies:
+
+1. **The `intelligence_wiki_document_text` filter.** It receives `null`, the attachment ID, the file path and the MIME type. Return the full text as markdown, a `WP_Error` to stop, or `null` to continue. Add `## Page N` headings if the source has pages.
+2. **Plain text and markdown files** are read directly and must be UTF-8.
+3. **PDF files** are sent to the AI model configured on the site through WordPress core's AI client (WordPress 7.0 or later). The model transcribes five pages at a time. The whole file goes to that provider with each request.
+
+Files can be up to 20 MB, and PDFs up to 200 pages. If any page range fails, is cut short or is missing pages, or no configured model can read PDFs, the command returns an error and writes nothing. A model transcription can still contain mistakes; the page headings and source link are there for checking it.
+
+The article's provenance records the attachment ID, the file's SHA-256 hash and how the text was extracted (`filter`, `text-file` or `ai-model`). Adding an unchanged file again returns the existing article as it is, ignoring any other options. If the file behind the attachment has changed, the article's text is replaced. A new document is refused when an unrelated article already has the same title and parent.
+
+The article follows normal [wiki visibility](#visibility), but the file does not: media library files can usually be opened by anyone who has the direct URL, even when the wiki is private.
 
 ## Structure Operations
 

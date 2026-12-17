@@ -1241,6 +1241,100 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 		}
 	}
 
+	/**
+	 * Add a media library file to the wiki as one article.
+	 *
+	 * Stores the file's full text, a heading for each PDF page and a link to
+	 * the file. An unchanged file returns its existing article; a changed file
+	 * updates it. Nothing is written when the full text cannot be extracted.
+	 *
+	 * ## OPTIONS
+	 *
+	 * <attachment-id>
+	 * : Media library attachment ID of a PDF, plain text or markdown file.
+	 *
+	 * [--title=<title>]
+	 * : Article title. Defaults to the attachment title.
+	 *
+	 * [--parent=<slug>]
+	 * : Parent article slug, path, or ID. Omit for top-level.
+	 *
+	 * [--status=<status>]
+	 * : Post status to apply when creating or updating. Defaults to the value
+	 *   of the `intelligence_wiki_default_status` filter on create, and leaves
+	 *   the existing status alone on update unless explicitly passed.
+	 *
+	 * [--terms=<terms>]
+	 * : Terms to assign as JSON {"wiki_category":["news"]} or shorthand wiki_category:news,wiki_tag:x.
+	 *   Values may be term slugs or IDs.
+	 *
+	 * [--terms_mode=<mode>]
+	 * : Replace or merge terms for the supplied taxonomies when updating.
+	 * ---
+	 * default: merge
+	 * options:
+	 *   - replace
+	 *   - merge
+	 * ---
+	 *
+	 * [--create_missing_terms]
+	 * : Create missing term slugs when permitted. Missing IDs are not created.
+	 *
+	 * [--allow-unregistered-root]
+	 * : Allow a new article under a top-level wiki root that is not registered
+	 *   in the root metadata registry.
+	 *
+	 * [--format=<format>]
+	 * : Output format.
+	 * ---
+	 * default: text
+	 * options:
+	 *   - text
+	 *   - json
+	 * ---
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp intelligence wiki add-document 123 --parent=handbook
+	 *
+	 * @subcommand add-document
+	 *
+	 * @param array $args       Positional arguments.
+	 * @param array $assoc_args Named arguments.
+	 */
+	public function add_document( $args, $assoc_args ) {
+		$attachment_id = (int) $args[0];
+		$input         = array_merge(
+			array( 'attachment_id' => $attachment_id ),
+			array_intersect_key( $assoc_args, array_flip( array( 'title', 'parent', 'status', 'terms', 'terms_mode', 'create_missing_terms' ) ) )
+		);
+
+		// An existing article keeps its place unless --parent moves it.
+		if ( ! empty( $input['parent'] ) || ! Intelligence_Wiki_Add_Document_Ability::find_article( $attachment_id ) instanceof WP_Post ) {
+			$title = (string) ( $input['title'] ?? get_post_field( 'post_title', $attachment_id ) );
+			self::guard_registered_root_write( self::upsert_target_path_for_guard( $title, $assoc_args ), $assoc_args, 'add-document' );
+		}
+
+		$result = Intelligence_Wiki_Add_Document_Ability::execute( $input );
+
+		if ( 'json' === ( $assoc_args['format'] ?? 'text' ) ) {
+			WP_CLI::log( (string) wp_json_encode( $result, JSON_PRETTY_PRINT ) );
+			if ( empty( $result['success'] ) ) {
+				WP_CLI::halt( 1 );
+			}
+			return;
+		}
+
+		if ( empty( $result['success'] ) ) {
+			WP_CLI::error( self::mutation_failure_message( $result, (string) ( $result['post_id'] ?? '' ), 'Adding the document failed.' ) );
+			return;
+		}
+
+		WP_CLI::success( "[{$result['action']}] {$result['message']}" );
+		WP_CLI::log( "  ID:   {$result['article']['id']}" );
+		WP_CLI::log( "  Path: {$result['article']['path']}" );
+	}
+
 	// ------------------------------------------------------------------
 	// Helpers
 	// ------------------------------------------------------------------

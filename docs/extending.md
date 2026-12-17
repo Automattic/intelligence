@@ -27,6 +27,7 @@ All abilities are registered with `wp_register_ability()` from `inc/abilities/re
 | `intelligence/wiki-create` | Create an article. |
 | `intelligence/wiki-update` | Replace an article's content. |
 | `intelligence/wiki-upsert` | Create or update idempotently by title and parent, or by slug. |
+| `intelligence/wiki-add-document` | Create or update an article from a media library file. See [Wiki](wiki.md#documents). |
 | `intelligence/wiki-append` | Append markdown to an article. |
 | `intelligence/wiki-patch` | Find and replace one unique string. |
 | `intelligence/wiki-replace-section` | Replace the body under one heading. |
@@ -99,6 +100,7 @@ Abilities registered with `show_in_rest` are also reachable through the core Abi
 | `intelligence_wiki_brain_manifest_paths` | Point Intelligence at brain bundle `manifest.json` files a plugin ships. |
 | `intelligence_wiki_root_declaration_paths` | Point Intelligence at standalone root declaration JSON files. |
 | `intelligence_wiki_import_adapters` | Add wiki import adapters. |
+| `intelligence_wiki_document_text` | Supply the text of a file added with `wiki-add-document`. See [Wiki](wiki.md#documents). |
 | `intelligence_okf_import_document` | Normalize OKF documents before import. |
 | `intelligence_search_operator_translators` | Add provider-specific search operator translators. See [Search and read contracts](search-read-contracts.md#operator-translators). |
 | `intelligence_federated_search_server_timeout`, `intelligence_federated_search_total_timeout` | Adjust remote search time budgets. |

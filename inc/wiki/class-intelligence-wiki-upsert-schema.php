@@ -50,6 +50,14 @@ class Intelligence_Wiki_Upsert_Schema {
 				),
 				'confidence'        => array( 'type' => 'number' ),
 				'status'            => array( 'type' => 'string' ),
+				'source_hash'       => array(
+					'type'        => 'string',
+					'description' => 'Optional hash of the source file.',
+				),
+				'extraction'        => array(
+					'type'        => 'string',
+					'description' => 'Optional method used to extract text from the source file.',
+				),
 			),
 			'required'   => array( 'section' ),
 		);
