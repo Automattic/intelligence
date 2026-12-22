@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.3.0] - 2026-12-22
+
+### Added
+- show which person and bot made each change
+
 ## [1.2.0] - 2026-12-22
 
 ### Added
