@@ -1296,6 +1296,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 * ## EXAMPLES
 	 *
 	 *     wp intelligence wiki add-document 123 --parent=handbook
+	 *     wp intelligence wiki add-document 123 --terms='wiki_category:policies'
 	 *
 	 * @subcommand add-document
 	 *
