@@ -128,7 +128,7 @@ class Intelligence_Wiki_Add_Document_Ability extends Intelligence_Wiki_Ability_B
 			}
 
 			$stored = self::stored_source( (int) $existing->ID, $attachment_id );
-			if ( $hash === ( $stored['source_hash'] ?? '' ) ) {
+			if ( ( $stored['source_hash'] ?? '' ) === $hash ) {
 				$article            = Intelligence_Wiki_Helpers::format_article( $existing );
 				$article['sources'] = Intelligence_Wiki_Provenance::get_sources( (int) $existing->ID );
 				return array(
