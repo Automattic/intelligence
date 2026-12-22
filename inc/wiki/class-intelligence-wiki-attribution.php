@@ -241,9 +241,8 @@ final class Intelligence_Wiki_Attribution {
 			if ( is_callable( $dispatcher ) ) {
 				$principal = call_user_func( $dispatcher );
 			}
-			$access = array( 'WP_Agent_Access', 'get_current_principal' );
-			if ( null === $principal && is_callable( $access ) ) {
-				$principal = call_user_func( $access );
+			if ( null === $principal && class_exists( 'WP_Agent_Access' ) ) {
+				$principal = WP_Agent_Access::get_current_principal();
 			}
 		} catch ( \InvalidArgumentException $e ) {
 			// A host resolver returned a malformed principal: nothing is proven.
