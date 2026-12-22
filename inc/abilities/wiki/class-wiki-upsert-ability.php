@@ -816,7 +816,7 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 	 * @param string $write_parent_ref Parent reference resolved after preflight.
 	 * @return \WP_Post|null Existing article, or null for a create.
 	 */
-	private static function existing_write_target( array $dm_input, string $write_parent_ref ): ?\WP_Post {
+	public static function existing_write_target( array $dm_input, string $write_parent_ref ): ?\WP_Post {
 		$post_id = (int) ( $dm_input['post_id'] ?? 0 );
 		if ( $post_id > 0 ) {
 			$post = get_post( $post_id );

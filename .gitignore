@@ -5,3 +5,4 @@ build/
 *.log
 .docs-agent-producer/
 .wp-codebox-producer/
+.phpunit.result.cache

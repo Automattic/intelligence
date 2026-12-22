@@ -33,6 +33,7 @@ require_once dirname( __DIR__, 2 ) . '/wiki/class-intelligence-wiki-graph-schema
 require_once dirname( __DIR__, 2 ) . '/wiki/class-intelligence-wiki-upsert-schema.php';
 require_once dirname( __DIR__, 2 ) . '/wiki/class-intelligence-wiki-brain-mode.php';
 require_once dirname( __DIR__, 2 ) . '/wiki/class-intelligence-wiki-brain-frontend-routing.php';
+require_once dirname( __DIR__, 2 ) . '/wiki/class-intelligence-wiki-document-text.php';
 require_once __DIR__ . '/class-wiki-helpers.php';
 
 // Per-verb ability subclasses.
@@ -49,6 +50,7 @@ require_once __DIR__ . '/class-wiki-delete-ability.php';
 require_once __DIR__ . '/class-wiki-move-ability.php';
 require_once __DIR__ . '/class-wiki-move-batch-ability.php';
 require_once __DIR__ . '/class-wiki-upsert-ability.php';
+require_once __DIR__ . '/class-wiki-add-document-ability.php';
 require_once __DIR__ . '/class-wiki-observe-ability.php';
 require_once __DIR__ . '/class-wiki-chronology-ability.php';
 require_once __DIR__ . '/class-wiki-timeline-ability.php';
@@ -100,6 +102,7 @@ Intelligence_Wiki_Delete_Ability::register();
 Intelligence_Wiki_Move_Ability::register();
 Intelligence_Wiki_Move_Batch_Ability::register();
 Intelligence_Wiki_Upsert_Ability::register();
+Intelligence_Wiki_Add_Document_Ability::register();
 Intelligence_Wiki_Observe_Ability::register();
 Intelligence_Wiki_Chronology_Ability::register();
 Intelligence_Wiki_Timeline_Ability::register();
@@ -122,6 +125,7 @@ Intelligence_Wiki_Delete_Ability::register_tool();
 Intelligence_Wiki_Move_Ability::register_tool();
 Intelligence_Wiki_Move_Batch_Ability::register_tool();
 Intelligence_Wiki_Upsert_Ability::register_tool();
+Intelligence_Wiki_Add_Document_Ability::register_tool();
 Intelligence_Wiki_Observe_Ability::register_tool();
 Intelligence_Wiki_Chronology_Ability::register_tool();
 Intelligence_Wiki_Timeline_Ability::register_tool();

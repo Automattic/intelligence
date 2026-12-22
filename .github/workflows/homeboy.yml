@@ -114,8 +114,13 @@ jobs:
         run: php tests/run-standalone-smokes.php
 
   wordpress-core-integration:
-    name: WordPress core integration
+    name: WordPress core integration (${{ matrix.wordpress }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 7.0 is the first release with the AI client.
+        wordpress: ['6.9', '7.0']
     services:
       mysql:
         image: mysql:8.0
@@ -136,7 +141,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: WordPress/wordpress-develop
-          ref: '6.9'
+          ref: ${{ matrix.wordpress }}
           path: wordpress-develop
       - name: Resolve pinned Agents API revision
         id: agents-api
@@ -165,3 +170,4 @@ jobs:
           wordpress-develop/vendor/bin/phpunit --bootstrap=tests/wordpress-bootstrap.php tests/WikiMutationAbilityTest.php
           wordpress-develop/vendor/bin/phpunit --bootstrap=tests/wordpress-bootstrap.php tests/WikiVisibilityTest.php
           wordpress-develop/vendor/bin/phpunit --bootstrap=tests/wordpress-bootstrap.php tests/WikiAttributionTest.php
+          wordpress-develop/vendor/bin/phpunit --bootstrap=tests/wordpress-bootstrap.php tests/WikiAddDocumentTest.php

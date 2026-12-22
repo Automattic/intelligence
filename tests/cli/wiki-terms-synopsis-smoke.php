@@ -20,6 +20,7 @@ $expected     = array(
 	'create'     => $term_options,
 	'update'     => $term_options,
 	'upsert'     => $term_options,
+	'add_document' => $term_options,
 	'list'       => array( 'terms' ),
 	'search'     => array( 'terms' ),
 	'chronology' => array( 'terms' ),
@@ -61,7 +62,7 @@ foreach ( $expected as $command => $options ) {
 	wiki_terms_synopsis_assert( false !== strpos( $sections[0], '{"wiki_category":["news"]}' ), "{$command}: missing JSON documentation" );
 	wiki_terms_synopsis_assert( false !== strpos( $sections[0], 'wiki_category:news,wiki_tag:x' ), "{$command}: missing shorthand documentation" );
 	wiki_terms_synopsis_assert(
-		isset( $sections[1] ) && 1 === preg_match( '/wp intelligence wiki ' . $command . ' .*--terms=/', $sections[1] ),
+		isset( $sections[1] ) && 1 === preg_match( '/wp intelligence wiki ' . str_replace( '_', '-', $command ) . ' .*--terms=/', $sections[1] ),
 		"{$command}: missing terms example"
 	);
 }
