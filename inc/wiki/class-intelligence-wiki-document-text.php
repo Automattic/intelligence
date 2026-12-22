@@ -71,7 +71,7 @@ final class Intelligence_Wiki_Document_Text {
 		$filtered = apply_filters( 'intelligence_wiki_document_text', null, $attachment_id, $file, $mime );
 
 		if ( null !== $filtered ) {
-			$text = is_wp_error( $filtered ) ? $filtered : ( is_string( $filtered ) ? $filtered : '' );
+			$text = $filtered;
 			$via  = self::VIA_FILTER;
 		} elseif ( self::is_text_file( $mime, $file ) ) {
 			$text = self::read_text_file( $file );
@@ -89,7 +89,8 @@ final class Intelligence_Wiki_Document_Text {
 		if ( is_wp_error( $text ) ) {
 			return $text;
 		}
-		if ( '' === trim( wp_strip_all_tags( $text ) ) ) {
+		// @phpstan-ignore function.alreadyNarrowedType (A filter callback can return any type.)
+		if ( ! is_string( $text ) || '' === trim( wp_strip_all_tags( $text ) ) ) {
 			return new \WP_Error( 'intelligence_document_empty', 'No text was found in the document.' );
 		}
 
