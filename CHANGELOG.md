@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.2.0] - 2026-12-22
+
+### Added
+- add a capability for reading a private wiki only
+
 ## [1.1.6] - 2026-12-17
 
 ### Changed
