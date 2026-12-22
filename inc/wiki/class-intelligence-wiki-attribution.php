@@ -183,10 +183,10 @@ final class Intelligence_Wiki_Attribution {
 			);
 		}
 
-		update_meta_cache( 'post', array_map( static fn( object $revision ): int => (int) $revision->ID, $revisions ) );
+		update_meta_cache( 'post', array_map( static fn( stdClass $revision ): int => (int) $revision->ID, $revisions ) );
 
 		return array_map(
-			static fn( object $revision ): array => array_merge(
+			static fn( stdClass $revision ): array => array_merge(
 				array(
 					'revision_id' => (int) $revision->ID,
 					'date'        => (string) $revision->post_date,
@@ -241,8 +241,9 @@ final class Intelligence_Wiki_Attribution {
 			if ( is_callable( $dispatcher ) ) {
 				$principal = call_user_func( $dispatcher );
 			}
-			if ( null === $principal && is_callable( array( 'WP_Agent_Access', 'get_current_principal' ) ) ) {
-				$principal = call_user_func( array( 'WP_Agent_Access', 'get_current_principal' ) );
+			$access = array( 'WP_Agent_Access', 'get_current_principal' );
+			if ( null === $principal && is_callable( $access ) ) {
+				$principal = call_user_func( $access );
 			}
 		} catch ( \InvalidArgumentException $e ) {
 			// A host resolver returned a malformed principal: nothing is proven.
@@ -284,7 +285,7 @@ final class Intelligence_Wiki_Attribution {
 	 *
 	 * @param int $post_id Post ID.
 	 * @param int $limit   Maximum rows.
-	 * @return array<int,object> Rows with ID, post_author, and post_date.
+	 * @return array<int,stdClass> Rows with ID, post_author, and post_date.
 	 */
 	private static function revisions( int $post_id, int $limit ): array {
 		global $wpdb;
