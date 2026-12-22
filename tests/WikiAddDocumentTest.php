@@ -103,9 +103,6 @@ class WikiAddDocumentTest extends WP_UnitTestCase {
 	 * @param array<int,string> $pages Page number => text.
 	 */
 	private function model_reads( array $pages ): void {
-		if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
-			self::markTestSkipped( 'WordPress before 7.0 has no AI client.' );
-		}
 		require_once __DIR__ . '/fixtures/class-fake-pdf-model.php';
 		$registry = WordPress\AiClient\AiClient::defaultRegistry();
 		if ( ! $registry->hasProvider( 'fake-pdf' ) ) {

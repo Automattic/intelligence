@@ -9,8 +9,8 @@
  * License: GPL v2 or later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain: intelligence
- * Requires at least: 6.9
- * Tested up to: 6.9
+ * Requires at least: 7.0
+ * Tested up to: 7.2
  * Requires PHP: 8.1
  * Update URI: https://github.com/Automattic/intelligence
  *
@@ -40,17 +40,16 @@ if ( file_exists( $intelligence_autoloader ) ) {
 /**
  * Bootstrap the Intelligence.
  *
- * Waits for plugins_loaded so WordPress's required Abilities API is available
- * before registering core surfaces. Data Machine and Agents API are optional.
+ * Needs WordPress 7.0 for the Abilities API and the AI client. Data Machine and Agents API are optional.
  *
  * @since 1.0.0
  */
 function intelligence_bootstrap(): void {
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-runtime-capabilities.php';
 
-	// Abilities API is the universal primitive — required.
-	if ( ! Intelligence_Runtime_Capabilities::all()['core'] ) {
-		add_action( 'admin_notices', 'intelligence_missing_abilities_notice' );
+	// WordPress checks the plugin header on activation, but not when WordPress or the plugin files change later.
+	if ( ! is_wp_version_compatible( '7.0' ) ) {
+		add_action( 'admin_notices', 'intelligence_wordpress_version_notice' );
 		return;
 	}
 
@@ -395,13 +394,12 @@ if ( defined( 'WP_CLI' ) ) {
 }
 
 /**
- * Admin notice when Abilities API is missing.
+ * Admin notice when WordPress is too old.
  *
  * @since 1.0.0
  */
-function intelligence_missing_abilities_notice(): void {
+function intelligence_wordpress_version_notice(): void {
 	echo '<div class="notice notice-error"><p>';
-	echo '<strong>Intelligence</strong> requires the WordPress Abilities API (WordPress 6.9+). ';
-	echo 'Please update WordPress or install the <a href="https://github.com/WordPress/abilities-api">Abilities API</a> plugin.';
+	echo '<strong>Intelligence</strong> requires WordPress 7.0 or later. Please update WordPress.';
 	echo '</p></div>';
 }

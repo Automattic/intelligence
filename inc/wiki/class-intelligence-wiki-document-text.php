@@ -130,10 +130,6 @@ final class Intelligence_Wiki_Document_Text {
 	 * @return string|\WP_Error Markdown with a `## Page N` heading before each page.
 	 */
 	private static function transcribe_pdf( string $file ) {
-		if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
-			return new \WP_Error( 'intelligence_document_ai_unavailable', 'Reading a PDF needs the WordPress AI client, which this site does not have.' );
-		}
-
 		// Used to reject a transcription that stops early. Null when the PDF does not expose it.
 		$expected = self::count_pdf_pages( (string) file_get_contents( $file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local media library file.
 		if ( null !== $expected && $expected > self::MAX_PAGES ) {
