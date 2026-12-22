@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.4.0] - 2026-12-22
+
+### Added
+- add a media library file to the wiki
+
 ## [1.3.0] - 2026-12-22
 
 ### Added
