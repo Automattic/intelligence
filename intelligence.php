@@ -75,6 +75,11 @@ function intelligence_bootstrap(): void {
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-taxonomies.php';
 	Intelligence_Wiki_Taxonomies::register();
 
+	// Wiki attribution — records the person and the authenticated bot behind
+	// every article change, and keeps both with WordPress revisions.
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-attribution.php';
+	Intelligence_Wiki_Attribution::register();
+
 	// Wiki root metadata — filter-backed conventions for top-level scopes.
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-roots.php';
 

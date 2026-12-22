@@ -21,7 +21,7 @@ class Intelligence_Wiki_Read_Ability extends Intelligence_Wiki_Ability_Base {
 	protected static function config(): array {
 		return array(
 			'label'               => __( 'Read Wiki Article', 'intelligence' ),
-			'description'         => __( 'Read a wiki article by slug, slug-path, or ID. Returns markdown content and children.', 'intelligence' ),
+			'description'         => __( 'Read a wiki article by slug, slug-path, or ID. Returns markdown content, the last editor, and children.', 'intelligence' ),
 			'capability'          => Intelligence_Capabilities::read_capability(),
 			'permission_callback' => array( 'Intelligence_Wiki_Public_Read_Policy', 'can_use_public_read_ability' ),
 			'input_schema'        => array(
@@ -29,19 +29,23 @@ class Intelligence_Wiki_Read_Ability extends Intelligence_Wiki_Ability_Base {
 				'additionalProperties' => false,
 				'required'             => array( 'slug' ),
 				'properties'           => array(
-					'slug'       => array(
+					'slug'            => array(
 						'type'        => 'string',
 						'description' => 'Article identifier — slug, slug-path (e.g. "projects/intelligence"), or numeric ID as string.',
 					),
-					'status'     => array(
+					'status'          => array(
 						'type'        => 'string',
 						'description' => 'Post status filter for children (default "publish"). Use "any" to include all non-trash statuses.',
 					),
-					'agent_id'   => array(
+					'include_history' => array(
+						'type'        => 'boolean',
+						'description' => 'Also return article.history: who made each change (person, and bot when one was acting), newest first, up to 100 entries.',
+					),
+					'agent_id'        => array(
 						'type'        => 'integer',
 						'description' => 'Optional Data Machine agent ID used to scope the call to that agent\'s wiki brain root.',
 					),
-					'agent_slug' => array(
+					'agent_slug'      => array(
 						'type'        => 'string',
 						'description' => 'Optional agent slug used to scope the call to that agent\'s wiki brain root.',
 					),
@@ -62,13 +66,17 @@ class Intelligence_Wiki_Read_Ability extends Intelligence_Wiki_Ability_Base {
 			'tool'                => array(
 				'description' => 'Read a wiki article by slug, slug-path, or numeric ID. Returns the article metadata, full markdown content, and a list of direct children. Read-only.',
 				'parameters'  => array(
-					'slug'   => array(
+					'slug'            => array(
 						'type'        => 'string',
 						'description' => 'Article identifier — slug, slug-path, or numeric ID.',
 					),
-					'status' => array(
+					'status'          => array(
 						'type'        => 'string',
 						'description' => 'Optional post status filter for children.',
+					),
+					'include_history' => array(
+						'type'        => 'boolean',
+						'description' => 'Also return who made each change, newest first.',
 					),
 				),
 				'required'    => array( 'slug' ),
@@ -151,13 +159,19 @@ class Intelligence_Wiki_Read_Ability extends Intelligence_Wiki_Ability_Base {
 		$article['content']   = Intelligence_Wiki_Helpers::stored_content( (string) $post->post_content );
 		$article['sources']   = class_exists( 'Intelligence_Wiki_Provenance' ) ? Intelligence_Wiki_Provenance::get_sources( (int) $post_id ) : array();
 		$article['freshness'] = class_exists( 'Intelligence_Wiki_Provenance' ) ? Intelligence_Wiki_Provenance::get_freshness( (int) $post_id ) : array();
-		$article['access']    = class_exists( 'Intelligence_Access_Provenance' ) ? Intelligence_Access_Provenance::build_access(
+		if ( class_exists( 'Intelligence_Wiki_Attribution' ) ) {
+			$article['last_editor'] = Intelligence_Wiki_Attribution::last_editor( $post );
+			if ( ! empty( $input['include_history'] ) ) {
+				$article['history'] = Intelligence_Wiki_Attribution::history( $post );
+			}
+		}
+		$article['access']   = class_exists( 'Intelligence_Access_Provenance' ) ? Intelligence_Access_Provenance::build_access(
 			array(
 				'principal'  => Intelligence_Access_Provenance::current_principal(),
 				'provenance' => $article['sources'],
 			)
 		) : array();
-		$article['children']  = array_map( static function ( $child ): array {
+		$article['children'] = array_map( static function ( $child ): array {
 			return array(
 				'id'    => $child->ID,
 				'title' => $child->post_title,
