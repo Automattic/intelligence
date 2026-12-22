@@ -24,6 +24,7 @@ class WikiAddDocumentTest extends WP_UnitTestCase {
 		$this->model_reads( array( 1 => 'Refunds are accepted for 30 days.', 2 => 'Shipping takes one week.' ) );
 		$attachment = $this->attach( self::PDF );
 
+		$this->expect_plain_write();
 		$added   = $this->add( $attachment );
 		$article = get_post( $added['article']['id'] );
 
@@ -58,6 +59,7 @@ class WikiAddDocumentTest extends WP_UnitTestCase {
 
 	public function test_a_plugin_can_supply_the_text(): void {
 		add_filter( 'intelligence_wiki_document_text', static fn() => 'Text from another extractor.' );
+		$this->expect_plain_write();
 
 		$added = $this->add( $this->attach( self::PDF ) );
 
@@ -72,6 +74,13 @@ class WikiAddDocumentTest extends WP_UnitTestCase {
 
 		self::assertWPError( wp_get_ability( Intelligence_Wiki_Add_Document_Ability::NAME )->execute( array( 'attachment_id' => $attachment ) ) );
 		self::assertSame( array(), get_posts( array( 'post_type' => 'wiki', 'post_status' => 'any' ) ) );
+	}
+
+	/**
+	 * The bootstrap declares Data Machine active without loading it, so the upsert looks for its ability first.
+	 */
+	private function expect_plain_write(): void {
+		$this->setExpectedIncorrectUsage( 'WP_Abilities_Registry::get_registered' );
 	}
 
 	private function add( int $attachment ): array {
