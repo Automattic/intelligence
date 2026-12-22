@@ -74,7 +74,7 @@ The privacy model leans on:
 - REST permission callbacks and authenticated sessions/application credentials.
 - Runtime/deployment controls such as proxy protection where the host provides it.
 
-Read-only wiki data still uses `Intelligence_Wiki_Public_Read_Policy` for public/private wiki visibility. The frontend helper answers whether the current visitor may enter frontend knowledge surfaces; the wiki public-read policy answers whether a given wiki data endpoint can expose public wiki data to anonymous readers. With private visibility, `/wiki/` permalinks still render for team members who can `read_private_pages` and 404 for everyone else; see [Wiki visibility](wiki.md#visibility).
+Read-only wiki data still uses `Intelligence_Wiki_Public_Read_Policy` for public/private wiki visibility. The frontend helper answers whether the current visitor may enter frontend knowledge surfaces; the wiki public-read policy answers whether a given wiki data endpoint can expose public wiki data to anonymous readers. With private visibility, `/wiki/` permalinks still render for people who can `read_private_pages` or hold an Intelligence read capability and 404 for everyone else; see [Wiki visibility](wiki.md#visibility).
 
 ## Render Primitives
 
