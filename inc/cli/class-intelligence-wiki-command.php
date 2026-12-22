@@ -142,6 +142,11 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *   default `read` emits nothing but the raw markdown so that
 	 *   `read | filter | update --content=-` round-trips cleanly.
 	 *
+	 * [--history]
+	 * : Print who made each change (the person, and the bot if one was acting)
+	 *   instead of the article body. With `--format=json`, adds `history` to
+	 *   the article.
+	 *
 	 * [--format=<format>]
 	 * : Output format. Default emits raw markdown to stdout — the
 	 *   scriptable shape, and a zero-transformation companion to
@@ -161,6 +166,7 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 	 *     wp intelligence wiki read architecture/shared-wikis-via-git
 	 *     wp intelligence wiki read 30 > body.md
 	 *     wp intelligence wiki read release-notes --verbose
+	 *     wp intelligence wiki read release-notes --history
 	 *     wp intelligence wiki read my-article --format=json
 	 *
 	 * @param array $args       Positional arguments.
@@ -174,6 +180,9 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 			'slug'   => $args[0],
 			'status' => $assoc_args['status'] ?? 'any',
 		);
+		if ( ! empty( $assoc_args['history'] ) ) {
+			$input['include_history'] = true;
+		}
 
 		$result = Intelligence_Wiki_Read_Ability::execute( $input );
 
@@ -189,12 +198,22 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 
 		$article = $result['article'];
 
+		if ( isset( $article['history'] ) ) {
+			foreach ( $article['history'] as $entry ) {
+				WP_CLI::log( "{$entry['date']}  " . Intelligence_Wiki_Attribution::describe( $entry ) );
+			}
+			return;
+		}
+
 		// Human banner is opt-in — default output is pure markdown so
 		// pipes and redirects Just Work.
 		if ( $verbose ) {
 			WP_CLI::log( '' );
 			WP_CLI::log( "  # {$article['title']}" );
 			WP_CLI::log( "  Path: {$article['path']}  |  ID: {$article['id']}  |  Modified: {$article['modified']}" );
+			if ( isset( $article['last_editor'] ) ) {
+				WP_CLI::log( '  Last edited by: ' . Intelligence_Wiki_Attribution::describe( $article['last_editor'] ) );
+			}
 
 			if ( $article['parent_title'] ) {
 				WP_CLI::log( "  Parent: {$article['parent_title']}" );

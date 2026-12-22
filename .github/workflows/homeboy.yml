@@ -138,6 +138,15 @@ jobs:
           repository: WordPress/wordpress-develop
           ref: '6.9'
           path: wordpress-develop
+      - name: Resolve pinned Agents API revision
+        id: agents-api
+        run: echo "revision=$(jq -er '.extensions.wordpress.settings.validation_dependencies[] | select(.plugin_slug == "agents-api") | .revision' homeboy.json)" >> "$GITHUB_OUTPUT"
+      - name: Checkout Agents API
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Automattic/agents-api
+          ref: ${{ steps.agents-api.outputs.revision }}
+          path: .homeboy-dependencies/agents-api
       - name: Install WordPress core test dependencies
         working-directory: wordpress-develop
         run: composer install --no-interaction --prefer-dist
@@ -149,9 +158,10 @@ jobs:
           sed -i 's/yourusernamehere/root/' wp-tests-config.php
           sed -i 's/yourpasswordhere//' wp-tests-config.php
           sed -i 's|localhost|127.0.0.1:3306|' wp-tests-config.php
-      - name: Run registered wiki mutation abilities and wiki visibility
+      - name: Run registered wiki mutation abilities, wiki visibility, and attribution
         env:
           WP_TESTS_DIR: ${{ github.workspace }}/wordpress-develop/tests/phpunit
         run: |
           wordpress-develop/vendor/bin/phpunit --bootstrap=tests/wordpress-bootstrap.php tests/WikiMutationAbilityTest.php
           wordpress-develop/vendor/bin/phpunit --bootstrap=tests/wordpress-bootstrap.php tests/WikiVisibilityTest.php
+          wordpress-develop/vendor/bin/phpunit --bootstrap=tests/wordpress-bootstrap.php tests/WikiAttributionTest.php

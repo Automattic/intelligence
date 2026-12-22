@@ -185,6 +185,18 @@ The `intelligence_okf_import_document` filter lets other plugins normalize OKF d
 
 `--preview` is the default and stages the import as a Data Machine pending action. Pass `--apply` to write directly.
 
+## Who Made Each Change
+
+Every article, and every entry in its history, shows the WordPress person who made the change and the bot, if one was acting for them.
+
+- Reads and lists return `last_editor`: `person` (`id`, `name`) and, when a bot made the change, `bot` (`slug`, `label`). `person` is `null` for changes made without a signed-in user, such as scheduled maintenance.
+- The per-change history is part of the article read, under the same read policy: pass `include_history` to `intelligence/wiki-read`, add `?include_history=1` to `GET /intelligence/v1/wiki/<id>`, or run `wp intelligence wiki read <slug> --history`. It returns the newest 100 entries.
+- Readers without private read access never see a login or email. A person whose display name is their login or an email appears as "Wiki contributor".
+
+The bot comes only from the authenticated Agents API principal, never from input. `agent_id` and `agent_slug` select a scope and do not affect the credit. Without Agents API, or when a person edits directly (including in the WordPress editor), no bot is credited.
+
+The bot is stored in the revisioned post meta `_intelligence_wiki_bot`, which is not available through REST. WordPress stores no revision when a post is created, so the first edit also saves the original version, credited to its creator. If revisions are disabled or limited, the history covers only what WordPress keeps. Changes made before this was recorded show only the person.
+
 ## Provenance And Freshness
 
 Generated wiki articles can carry source provenance, source visibility, principal metadata, and freshness metadata. `intelligence/wiki-upsert` accepts source records and freshness state, and wiki reads and listings expose that metadata.

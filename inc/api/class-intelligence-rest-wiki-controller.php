@@ -13,7 +13,7 @@
  * GET    /intelligence/v1/wiki/chronology       — time-bucketed chronology via wiki_chronology ability
  * GET    /intelligence/v1/wiki/timeline         — distilled timeline events via wiki_timeline ability
  * GET    /intelligence/v1/wiki/search           — full-text search
- * GET    /intelligence/v1/wiki/(?P<id>[\d]+)    — read single article
+ * GET    /intelligence/v1/wiki/(?P<id>[\d]+)    — read single article (`include_history=1` adds who made each change)
  * POST   /intelligence/v1/wiki                  — create article
  * PUT    /intelligence/v1/wiki/(?P<id>[\d]+)    — update article
  * DELETE /intelligence/v1/wiki/(?P<id>[\d]+)    — trash article
@@ -392,6 +392,12 @@ class Intelligence_Rest_Wiki_Controller {
 					'methods'             => WP_REST_Server::READABLE,
 					'callback'            => array( self::class, 'get_article' ),
 					'permission_callback' => array( self::class, 'can_read' ),
+					'args'                => array(
+						'include_history' => array(
+							'type'        => 'boolean',
+							'description' => 'Also return who made each change to the article.',
+						),
+					),
 				),
 				array(
 					'methods'             => WP_REST_Server::EDITABLE,
@@ -928,6 +934,10 @@ class Intelligence_Rest_Wiki_Controller {
 			$input['status'] = (string) $request->get_param( 'status' );
 		}
 
+		if ( $request->get_param( 'include_history' ) ) {
+			$input['include_history'] = true;
+		}
+
 		$denied = self::ability_permission_error( 'intelligence/wiki-read', $input );
 		if ( null !== $denied ) {
 			return $denied;
@@ -1284,7 +1294,7 @@ class Intelligence_Rest_Wiki_Controller {
 			}
 		}
 
-		return array(
+		$item = array(
 			'id'           => $post->ID,
 			'title'        => $post->post_title,
 			'slug'         => $post->post_name,
@@ -1295,6 +1305,12 @@ class Intelligence_Rest_Wiki_Controller {
 			'modified'     => $post->post_modified,
 			'excerpt'      => wp_trim_words( $post->post_content, 30, '...' ),
 		);
+
+		if ( class_exists( 'Intelligence_Wiki_Attribution' ) ) {
+			$item['last_editor'] = Intelligence_Wiki_Attribution::last_editor( $post );
+		}
+
+		return $item;
 	}
 
 	/**

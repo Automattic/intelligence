@@ -21,17 +21,26 @@ tests_add_filter(
 	static function (): void {
 		$plugin_dir = dirname( __DIR__ );
 
+		// Agents API is optional; tests that need a real principal skip without it.
+		$agents_api = (string) getenv( 'AGENTS_API_PATH' );
+		$agents_api = '' !== $agents_api ? $agents_api : $plugin_dir . '/.homeboy-dependencies/agents-api';
+		if ( file_exists( $agents_api . '/agents-api.php' ) ) {
+			require_once $agents_api . '/agents-api.php';
+		}
+
 		require_once $plugin_dir . '/inc/class-intelligence-runtime-capabilities.php';
 		require_once $plugin_dir . '/inc/class-intelligence-capabilities.php';
 		require_once $plugin_dir . '/inc/class-intelligence-access-provenance.php';
 		require_once $plugin_dir . '/inc/wiki/class-intelligence-wiki-post-type.php';
 		require_once $plugin_dir . '/inc/wiki/class-intelligence-wiki-taxonomies.php';
+		require_once $plugin_dir . '/inc/wiki/class-intelligence-wiki-attribution.php';
 		require_once $plugin_dir . '/inc/wiki/class-intelligence-wiki-public-read-policy.php';
 		require_once $plugin_dir . '/inc/wiki/class-intelligence-wiki-private-access.php';
 		require_once $plugin_dir . '/inc/wiki/class-intelligence-wiki-related-access.php';
 		require_once $plugin_dir . '/inc/ability/class-intelligence-ability-invoker.php';
 		Intelligence_Wiki_Post_Type::register();
 		Intelligence_Wiki_Taxonomies::register();
+		Intelligence_Wiki_Attribution::register();
 		Intelligence_Wiki_Private_Access::register();
 		Intelligence_Wiki_Related_Access::register();
 		add_action(

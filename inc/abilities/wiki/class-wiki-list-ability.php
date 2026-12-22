@@ -22,7 +22,7 @@ class Intelligence_Wiki_List_Ability extends Intelligence_Wiki_Ability_Base {
 	protected static function config(): array {
 		return array(
 			'label'               => __( 'List Wiki Articles', 'intelligence' ),
-			'description'         => __( 'Flat paginated list of wiki articles with optional agent/pipeline/status filters and provenance metadata.', 'intelligence' ),
+			'description'         => __( 'Flat paginated list of wiki articles with optional agent/pipeline/status filters, provenance metadata, and the last editor.', 'intelligence' ),
 			'capability'          => Intelligence_Capabilities::read_capability(),
 			'permission_callback' => array( 'Intelligence_Wiki_Public_Read_Policy', 'can_use_public_read_ability' ),
 			'input_schema'        => array(
@@ -195,7 +195,10 @@ class Intelligence_Wiki_List_Ability extends Intelligence_Wiki_Ability_Base {
 			}
 			$article               = Intelligence_Wiki_Helpers::format_article( $post );
 			$article['provenance'] = Intelligence_Wiki_Helpers::resolve_post_provenance( $post->ID );
-			$results[]             = $article;
+			if ( class_exists( 'Intelligence_Wiki_Attribution' ) ) {
+				$article['last_editor'] = Intelligence_Wiki_Attribution::last_editor( $post );
+			}
+			$results[] = $article;
 		}
 
 		$response = array(
