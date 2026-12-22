@@ -14,7 +14,7 @@ Every feature is a WordPress ability, so the same behavior is available from WP-
 
 | Dependency | Required? | What it unlocks |
 |---|---|---|
-| WordPress 6.9+ with the Abilities API | Required | Everything. Without it the plugin shows an admin notice and stays inactive. |
+| WordPress 7.0+ | Required | Everything. Without it the plugin shows an admin notice and stays inactive. |
 | PHP 8.1+ | Required | — |
 | [Data Machine](https://github.com/Extra-Chill/data-machine) | Optional | Brains, agents and agent provisioning, agent memory, pipelines/flows (including the `wiki_upsert` step), scheduled refill and maintenance, review queues (pending actions, including wiki `preview=true` edits), AGENTS.md sections, and markdown/block conversion in the editor. The wiki (read and write), federated search/read, context servers, CLI, REST and abilities all work without it. |
 | [Agents API](https://github.com/Automattic/agents-api) | Optional | Background remote search with resumable continuations, and brain-scoped frontend chat. |

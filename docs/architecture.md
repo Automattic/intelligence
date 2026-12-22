@@ -1,6 +1,6 @@
 # Intelligence Architecture
 
-Intelligence is the knowledge layer for an agent running on WordPress. Its required runtime is WordPress 6.9+ with the Abilities API; it defines generic wiki, search, read hydration, and context-server contracts. Data Machine is an optional adapter for orchestration, not a bootstrap dependency.
+Intelligence is the knowledge layer for an agent running on WordPress. Its required runtime is WordPress 7.0+, which includes the Abilities API and the AI client; it defines generic wiki, search, read hydration, and context-server contracts. Data Machine is an optional adapter for orchestration, not a bootstrap dependency.
 
 The short version:
 

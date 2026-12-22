@@ -54,7 +54,7 @@
  * binding keeps everything routed to the right subclass.
  *
  * The WP Abilities API itself is required by the plugin header
- * (`Requires at least: 6.9`) and gated at bootstrap. No defensive
+ * (`Requires at least: 7.0`) and gated at bootstrap. No defensive
  * `class_exists( 'WP_Ability' )` / `function_exists( 'wp_register_ability' )`
  * guards are needed in this hierarchy.
  *

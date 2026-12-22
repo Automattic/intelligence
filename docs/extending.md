@@ -119,7 +119,7 @@ Abilities registered with `show_in_rest` are also reachable through the core Abi
 
 `intelligence.php` hooks `intelligence_bootstrap()` on `plugins_loaded` at priority 20. Load order matters: helpers, then the wiki post type and roots, brains and graph classes, wiki format and blocks, sources and config, context client, search, read, explain, abilities, optional Data Machine handlers, and finally REST controllers.
 
-- **Abilities API missing:** bootstrap stops and an admin notice is shown.
+- **WordPress older than 7.0:** bootstrap stops and an admin notice is shown.
 - **Data Machine missing:** handlers, tools, directives, system tasks, and pending actions are skipped. Wiki, search, read, and config keep working; config is stored in a WordPress option.
 - **Host shell or disk not reported:** local process and disk features stay off.
 

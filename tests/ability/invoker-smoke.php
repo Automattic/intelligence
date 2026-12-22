@@ -13,7 +13,7 @@
  *   - `is_available()` mirrors get()
  *
  * The Abilities API itself is required by the plugin header
- * (`Requires at least: 6.9`); the invoker assumes `wp_get_ability()`
+ * (`Requires at least: 7.0`); the invoker assumes `wp_get_ability()`
  * is defined and `WP_Ability::execute()` is concrete.
  *
  *   php tests/ability/invoker-smoke.php

@@ -6,7 +6,7 @@
  * registers each ability on `wp_abilities_api_init` and each as a
  * pipeline- and chat-mode tool via `datamachine_tools`.
  *
- * The Abilities API itself (WP 6.9+) is required by the plugin header
+ * The Abilities API itself is required by the plugin header
  * and re-gated in `intelligence.php` before this file is required, so
  * there is no `class_exists( 'WP_Ability' )` guard here — if we've
  * loaded this file, `wp_register_ability()` is guaranteed to be defined.

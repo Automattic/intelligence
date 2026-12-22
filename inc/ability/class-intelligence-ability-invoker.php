@@ -23,9 +23,9 @@
  * the invoker can't know about.
  *
  * The Abilities API itself is required by the plugin header
- * (`Requires at least: 6.9`), unconditionally loaded by core in
- * `wp-settings.php`, and re-gated at bootstrap via
- * `class_exists( 'WP_Ability' )` before any require_once under `inc/`.
+ * (`Requires at least: 7.0`), unconditionally loaded by core in
+ * `wp-settings.php`, and re-gated at bootstrap by
+ * WordPress version before any require_once under `inc/`.
  * `wp_get_ability()` is therefore always defined and `WP_Ability::execute()`
  * is a concrete public method on the base class — no defensive
  * `function_exists()` or `method_exists()` guards are needed here.

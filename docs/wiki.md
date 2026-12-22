@@ -153,7 +153,7 @@ The text comes from the first of these that applies:
 
 1. **The `intelligence_wiki_document_text` filter.** It receives `null`, the attachment ID, the file path and the MIME type. Return the full text as markdown, a `WP_Error` to stop, or `null` to continue. Add `## Page N` headings if the source has pages.
 2. **Plain text and markdown files** are read directly and must be UTF-8.
-3. **PDF files** are sent to the AI model configured on the site through WordPress core's AI client (WordPress 7.0 or later). The model transcribes five pages at a time. The whole file goes to that provider with each request.
+3. **PDF files** are sent to the AI model configured on the site through WordPress core's AI client. The model transcribes five pages at a time. The whole file goes to that provider with each request.
 
 Files can be up to 20 MB, and PDFs up to 200 pages. If any page range fails, is cut short or is missing pages, or no configured model can read PDFs, the command returns an error and writes nothing. A model transcription can still contain mistakes; the page headings and source link are there for checking it.
 
