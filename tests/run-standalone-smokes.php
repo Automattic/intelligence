@@ -15,8 +15,8 @@
  *    exported as `<SLUG>_PATH` plus `HOMEBOY_WORDPRESS_DEPENDENCY_ROOTS_JSON`.
  *    An existing env value or `.homeboy-dependencies/<slug>` checkout wins;
  *    otherwise the pinned revision is fetched into a cache directory.
- *  - when `wp` is not on PATH, a pinned, checksum-verified WP-CLI phar is
- *    cached and put on PATH (the extension bundles WP-CLI the same way).
+ *  - a pinned, checksum-verified WP-CLI phar is cached and prepended to PATH.
+ *    INTELLIGENCE_SMOKE_WP_CLI can select a different executable or phar.
  *
  * Usage: php tests/run-standalone-smokes.php
  *
@@ -140,20 +140,15 @@ function intelligence_smoke_runner_dependency( $root, $slug, $repo, $revision ) 
 }
 
 /**
- * Ensure a `wp` executable is on PATH for smokes that drive real WP-CLI.
+ * Resolve the pinned WP-CLI phar, verifying cached and fresh copies alike.
  *
- * @return void
+ * @return string Verified phar path, or empty on failure.
  */
-function intelligence_smoke_runner_ensure_wp_cli() {
-	if ( 0 === intelligence_smoke_runner_exec( 'command -v wp >/dev/null' ) ) {
-		return;
-	}
-
+function intelligence_smoke_runner_pinned_wp_cli() {
 	$version = '2.12.0';
 	$sha512  = 'be928f6b8ca1e8dfb9d2f4b75a13aa4aee0896f8a9a0a1c45cd5d2c98605e6172e6d014dda2e27f88c98befc16c040cbb2bd1bfa121510ea5cdf5f6a30fe8832';
 	$dir     = intelligence_smoke_runner_cache_dir() . '/wp-cli-' . $version;
 	$phar    = $dir . '/wp-cli.phar';
-	$shim    = $dir . '/bin/wp';
 
 	if ( ! is_file( $phar ) || hash_file( 'sha512', $phar ) !== $sha512 ) {
 		fwrite( STDERR, "Fetching WP-CLI {$version}...\n" );
@@ -163,20 +158,92 @@ function intelligence_smoke_runner_ensure_wp_cli() {
 		$url      = "https://github.com/wp-cli/wp-cli/releases/download/v{$version}/wp-cli-{$version}.phar";
 		$download = $phar . '.tmp-' . getmypid();
 		intelligence_smoke_runner_exec( 'curl -fsSL -o ' . escapeshellarg( $download ) . ' ' . escapeshellarg( $url ) );
-		if ( ! is_file( $download ) || hash_file( 'sha512', $download ) !== $sha512 ) {
+		if ( ! is_file( $download ) || hash_file( 'sha512', $download ) !== $sha512 || ! rename( $download, $phar ) ) {
 			@unlink( $download );
-			fwrite( STDERR, "WARNING: could not fetch a verified WP-CLI {$version}; smokes that drive WP-CLI will fail.\n" );
-			return;
+			return '';
 		}
-		rename( $download, $phar );
 	}
 
-	if ( ! is_dir( dirname( $shim ) ) ) {
-		mkdir( dirname( $shim ), 0777, true );
+	return $phar;
+}
+
+/**
+ * Select WP-CLI and put its shim ahead of any host wp on PATH.
+ *
+ * @param callable $pinned_wp_cli Resolver for the verified phar.
+ * @return bool Whether a usable WP-CLI was found.
+ */
+function intelligence_smoke_runner_ensure_wp_cli( $pinned_wp_cli = 'intelligence_smoke_runner_pinned_wp_cli' ) {
+	$override = getenv( 'INTELLIGENCE_SMOKE_WP_CLI' );
+	if ( false !== $override && '' !== $override ) {
+		$target  = realpath( $override );
+		$is_phar = str_ends_with( $override, '.phar' ) || ( false !== $target && str_ends_with( $target, '.phar' ) );
+		if ( false === $target || ! is_file( $target ) || ( $is_phar ? ! is_readable( $target ) : ! is_executable( $target ) ) ) {
+			fwrite( STDERR, "WARNING: INTELLIGENCE_SMOKE_WP_CLI must point to a WP-CLI executable or readable phar: {$override}\n" );
+			return false;
+		}
+
+		// Keep override shims out of the shared pinned cache.
+		$bin = sys_get_temp_dir() . '/intelligence-wp-cli-' . bin2hex( random_bytes( 8 ) );
+		if ( ! mkdir( $bin, 0700 ) ) {
+			fwrite( STDERR, "WARNING: could not create a WP-CLI override shim directory: {$bin}\n" );
+			return false;
+		}
+		register_shutdown_function(
+			static function () use ( $bin ) {
+				@unlink( $bin . '/wp' );
+				rmdir( $bin );
+			}
+		);
+	} else {
+		$target = $pinned_wp_cli();
+		if ( '' === $target ) {
+			$wp      = exec( 'command -v wp 2>/dev/null' );
+			$version = '' === $wp ? false : intelligence_smoke_runner_wp_cli_version( 'wp' );
+			if ( false === $version ) {
+				fwrite( STDERR, "WARNING: could not provision verified WP-CLI and no host wp passed 'wp --version'. Set INTELLIGENCE_SMOKE_WP_CLI to a working path.\n" );
+				return false;
+			}
+			fwrite( STDERR, "WP-CLI: {$wp} ({$version}; host fallback, verified phar unavailable)\n" );
+			return true;
+		}
+
+		$is_phar = true;
+		$bin     = dirname( $target ) . '/bin';
+		if ( ! is_dir( $bin ) && ! mkdir( $bin, 0777, true ) && ! is_dir( $bin ) ) {
+			fwrite( STDERR, "WARNING: could not create the pinned WP-CLI shim directory: {$bin}\n" );
+			return false;
+		}
 	}
-	file_put_contents( $shim, "#!/bin/sh\nexec " . escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $phar ) . " \"\$@\"\n" );
-	chmod( $shim, 0755 );
-	putenv( 'PATH=' . dirname( $shim ) . PATH_SEPARATOR . (string) getenv( 'PATH' ) );
+
+	// Keep PHP diagnostics out of WP-CLI's machine-readable stdout.
+	$shim    = $bin . '/wp';
+	$command = ( $is_phar ? escapeshellarg( PHP_BINARY ) . ' -d display_errors=stderr ' : '' ) . escapeshellarg( $target );
+	if ( false === file_put_contents( $shim, "#!/bin/sh\nexec {$command} \"\$@\"\n" ) || ! chmod( $shim, 0755 ) ) {
+		fwrite( STDERR, "WARNING: could not write the WP-CLI shim: {$shim}\n" );
+		return false;
+	}
+
+	$version = intelligence_smoke_runner_wp_cli_version( escapeshellarg( $shim ) );
+	if ( false === $version ) {
+		fwrite( STDERR, "WARNING: WP-CLI at {$target} failed 'wp --version'.\n" );
+		return false;
+	}
+	putenv( 'PATH=' . $bin . PATH_SEPARATOR . (string) getenv( 'PATH' ) );
+	fwrite( STDERR, "WP-CLI: {$shim} ({$version}; target: {$target})\n" );
+	return true;
+}
+
+/**
+ * Probe a WP-CLI command without leaking output from a broken host shim.
+ *
+ * @param string $command Shell-escaped command.
+ * @return string|false Reported version on success, false on failure.
+ */
+function intelligence_smoke_runner_wp_cli_version( $command ) {
+	$output  = array();
+	$version = exec( $command . ' --version 2>/dev/null', $output, $status );
+	return 0 === $status ? ( '' === $version ? 'version not reported' : $version ) : false;
 }
 
 /**
@@ -228,7 +295,9 @@ function intelligence_smoke_runner_main() {
 	}
 	putenv( 'HOMEBOY_WORDPRESS_DEPENDENCY_ROOTS_JSON=' . json_encode( (object) $roots, JSON_UNESCAPED_SLASHES ) );
 
-	intelligence_smoke_runner_ensure_wp_cli();
+	if ( ! intelligence_smoke_runner_ensure_wp_cli() ) {
+		return 1;
+	}
 
 	$tests    = array();
 	$iterator = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root . '/tests', FilesystemIterator::SKIP_DOTS ) );
@@ -272,4 +341,6 @@ function intelligence_smoke_runner_main() {
 	return 0;
 }
 
-exit( intelligence_smoke_runner_main() );
+if ( realpath( $_SERVER['SCRIPT_FILENAME'] ?? '' ) === __FILE__ ) {
+	exit( intelligence_smoke_runner_main() );
+}
