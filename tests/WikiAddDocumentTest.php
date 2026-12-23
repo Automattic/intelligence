@@ -93,10 +93,12 @@ class WikiAddDocumentTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The bootstrap declares Data Machine active without loading it, so the upsert looks for its ability first.
+	 * The core test bootstrap declares Data Machine active without loading it, so looking up its ability is reported.
 	 */
 	private function expect_plain_write(): void {
-		$this->setExpectedIncorrectUsage( 'WP_Abilities_Registry::get_registered' );
+		if ( ! wp_has_ability( 'datamachine/upsert-post' ) ) {
+			$this->setExpectedIncorrectUsage( 'WP_Abilities_Registry::get_registered' );
+		}
 	}
 
 	private function add( int $attachment ): array {
