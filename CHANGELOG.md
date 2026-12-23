@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.5.0] - 2026-12-23
+
+### Added
+- require WordPress 7.0
+
 ## [1.4.0] - 2026-12-22
 
 ### Added
