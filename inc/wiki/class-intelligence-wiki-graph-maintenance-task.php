@@ -9,8 +9,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-use DataMachine\Engine\AI\Actions\PendingActionStore;
-use DataMachine\Engine\AI\Actions\ResolvePendingActionAbility;
 use DataMachine\Engine\AI\System\Tasks\SystemTask;
 
 /**
@@ -113,9 +111,9 @@ class Intelligence_Wiki_Graph_Maintenance_Task extends SystemTask {
 	 * @param array $params Task params.
 	 */
 	public function executeTask( int $jobId, array $params ): void {
-		if ( ! class_exists( PendingActionStore::class ) || ! class_exists( ResolvePendingActionAbility::class ) ) {
+		if ( ! Intelligence_Pending_Actions::available() ) {
 			// @phpstan-ignore-next-line Runtime SystemTask exposes failJob(); older CI dependency stubs may not.
-			$this->failJob( $jobId, 'Data Machine PendingAction classes are unavailable.' );
+			$this->failJob( $jobId, Intelligence_Pending_Actions::UNAVAILABLE );
 			return;
 		}
 
@@ -128,14 +126,7 @@ class Intelligence_Wiki_Graph_Maintenance_Task extends SystemTask {
 		$apply           = ! empty( $params['apply'] ) && ! in_array( (string) $params['apply'], array( '0', 'false', 'no' ), true );
 		$emit_ai_payload = ! empty( $params['emit_ai_payload'] );
 		$ai_review_limit = max( 1, min( 150, (int) ( $params['ai_review_limit'] ?? 20 ) ) );
-		// @phpstan-ignore-next-line Runtime Data Machine exposes PendingActionStore::list(); older CI dependency stubs may not.
-		$rows = PendingActionStore::list(
-			array(
-				'kind'   => Intelligence_Wiki_Graph_Write_Policy::PENDING_ACTION_KIND,
-				'status' => 'pending',
-				'limit'  => $limit,
-			)
-		);
+		$rows            = Intelligence_Pending_Actions::list_pending( Intelligence_Wiki_Graph_Write_Policy::PENDING_ACTION_KIND, $limit );
 
 		$results            = array(
 			'inspected' => 0,
@@ -185,21 +176,8 @@ class Intelligence_Wiki_Graph_Maintenance_Task extends SystemTask {
 				continue;
 			}
 
-			$resolved = ResolvePendingActionAbility::execute(
-				array(
-					'action_id' => $action_id,
-					'decision'  => 'accept' === $decision['action'] ? 'accepted' : 'rejected',
-					'resolver'  => 'system:wiki-graph-maintain',
-				)
-			);
-			if ( is_wp_error( $resolved ) ) {
-				$resolved = array(
-					'success' => false,
-					'error'   => $resolved->get_error_message(),
-				);
-			}
-
-			if ( ! empty( $resolved['success'] ) ) {
+			$resolved = Intelligence_Pending_Actions::decide_as_task( Intelligence_Pending_Actions::TASK_GRAPH_MAINTAIN, $action_id, 'accept' === $decision['action'] );
+			if ( ! is_wp_error( $resolved ) ) {
 				if ( 'accept' === $decision['action'] ) {
 					++$results['accepted'];
 				} else {
@@ -210,7 +188,7 @@ class Intelligence_Wiki_Graph_Maintenance_Task extends SystemTask {
 
 			$results['errors'][] = array(
 				'action_id' => $action_id,
-				'error'     => (string) ( $resolved['error'] ?? 'Failed to resolve pending action.' ),
+				'error'     => $resolved->get_error_message(),
 			);
 		}
 
@@ -410,29 +388,22 @@ class Intelligence_Wiki_Graph_Maintenance_Task extends SystemTask {
 				continue;
 			}
 
-			$resolved = ResolvePendingActionAbility::execute(
+			$resolved = Intelligence_Pending_Actions::decide_as_task(
+				Intelligence_Pending_Actions::TASK_GRAPH_AI_REVIEW,
+				$action_id,
+				'accept' === $normalized['decision'],
 				array(
-					'action_id' => $action_id,
-					'decision'  => 'accept' === $normalized['decision'] ? 'accepted' : 'rejected',
-					'resolver'  => 'system:wiki-graph-maintain-ai-review',
-					'context'   => array(
-						'reason'          => $normalized['reason'],
-						'evidence'        => $normalized['evidence'],
-						'consulted_agent' => $normalized['consulted_agent'],
-					),
+					'reason'          => $normalized['reason'],
+					'evidence'        => $normalized['evidence'],
+					'consulted_agent' => $normalized['consulted_agent'],
 				)
 			);
 			if ( is_wp_error( $resolved ) ) {
-				$resolved = array(
-					'success' => false,
-					'error'   => $resolved->get_error_message(),
-				);
-			}
-
-			if ( empty( $resolved['success'] ) ) {
+				// A failed apply keeps no result, so keep the review with the error here.
 				$results['errors'][] = array(
 					'action_id' => $action_id,
-					'error'     => (string) ( $resolved['error'] ?? 'Failed to resolve pending action.' ),
+					'error'     => $resolved->get_error_message(),
+					'review'    => $normalized,
 				);
 				continue;
 			}

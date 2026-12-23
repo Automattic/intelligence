@@ -9,6 +9,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once dirname( __DIR__ ) . '/class-intelligence-pending-actions.php';
+
 /**
  * Stages and applies previewable wiki maintenance mutations.
  */
@@ -159,8 +161,7 @@ class Intelligence_Wiki_Maintenance_Pending_Action {
 	 */
 	public static function stage_mutation( array $mutation ): array {
 		if ( ! class_exists( '\DataMachine\Engine\AI\Actions\PendingActionHelper' )
-			|| ! class_exists( '\DataMachine\Abilities\Content\CanonicalDiffPreview' )
-			|| ! class_exists( '\DataMachine\Engine\AI\Actions\PendingActionStore' ) ) {
+			|| ! class_exists( '\DataMachine\Abilities\Content\CanonicalDiffPreview' ) ) {
 			return array(
 				'success' => false,
 				'message' => Intelligence_Runtime_Capabilities::data_machine_required_message( 'Wiki maintenance review staging' ),
@@ -196,7 +197,7 @@ class Intelligence_Wiki_Maintenance_Pending_Action {
 
 		$summary   = self::mutation_summary( $mutation );
 		$preview   = self::mutation_preview_parts( $mutation );
-		$action_id = \DataMachine\Engine\AI\Actions\PendingActionStore::generate_id();
+		$action_id = Intelligence_Pending_Actions::generate_id();
 
 		$preview_data = \DataMachine\Abilities\Content\CanonicalDiffPreview::build(
 			array(
@@ -246,43 +247,19 @@ class Intelligence_Wiki_Maintenance_Pending_Action {
 	}
 
 	/**
-	 * Permission gate for resolving a staged maintenance mutation.
+	 * Whether the current user may decide a staged maintenance mutation.
 	 *
-	 * @param array  $payload  Stored PendingAction payload.
-	 * @param string $decision accepted|rejected.
-	 * @param int    $user_id  Resolving user ID.
-	 * @return bool|\WP_Error
+	 * @param \AgentsAPI\AI\Approvals\WP_Agent_Pending_Action $action Staged mutation.
 	 */
-	public static function can_resolve_pending_action( array $payload, string $decision, int $user_id ) {
-		unset( $decision );
-
-		$context = isset( $payload['context'] ) && is_array( $payload['context'] ) ? $payload['context'] : array();
-		$post_id = (int) ( $context['post_id'] ?? 0 );
-		$action  = (string) ( $context['mutation_action'] ?? '' );
-		if ( 'create_section_and_reparent' === $action ) {
+	public static function may_decide_pending_action( \AgentsAPI\AI\Approvals\WP_Agent_Pending_Action $action ): bool {
+		$context  = Intelligence_Pending_Actions::context( $action );
+		$mutation = (string) ( $context['mutation_action'] ?? '' );
+		$post_id  = (int) ( $context['post_id'] ?? 0 );
+		if ( 'create_section_and_reparent' === $mutation ) {
 			$post_id = (int) ( $context['parent_id'] ?? $post_id );
 		}
 
-		if ( $post_id <= 0 ) {
-			return new \WP_Error(
-				'intelligence_invalid_pending_action',
-				__( 'Stored wiki maintenance pending action is missing its target article id.', 'intelligence' )
-			);
-		}
-
-		$required_cap = 'trash' === $action ? 'delete_post' : 'edit_post';
-		if ( $user_id > 0 ) {
-			if ( user_can( $user_id, $required_cap, $post_id ) ) {
-				return true;
-			}
-		} elseif ( current_user_can( $required_cap, $post_id ) ) {
-			return true;
-		}
-
-		return new \WP_Error(
-			'intelligence_forbidden',
-			__( 'You do not have permission to resolve this wiki maintenance action.', 'intelligence' )
-		);
+		return $post_id > 0 && current_user_can( 'trash' === $mutation ? 'delete_post' : 'edit_post', $post_id );
 	}
 
 	/**

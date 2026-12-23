@@ -2,26 +2,13 @@
 /**
  * Wiki Import Pending Action Handler
  *
- * Registers kind `wiki_import` on DM's `datamachine_pending_action_handlers`
- * filter so `ResolvePendingActionAbility` can apply a staged import on
- * accept.
+ * Applies staged `wiki_import` actions when they are accepted.
  *
- * Flow:
- *   1. `intelligence/wiki-import` with `preview: true` walks the vault,
- *      stages the Entity[] via `stage_preview()`, and stashes the
- *      original `apply_input` in the PendingAction record.
- *   2. On accept, `ResolvePendingActionAbility` calls our `apply`
- *      callback with the stashed input. We re-invoke the same ability
- *      with `preview: false` — the dispatcher re-extracts (fresh vault
- *      walk, captures any intervening edits) and applies the plan.
- *
- * Re-extracting instead of serializing the entity list is deliberate:
- *
- *   - Keeps the staged payload small (sub-kilobyte) regardless of vault
- *     size — big vaults don't blow up the pending_actions table.
- *   - A vault that mutates between stage and accept gets the latest
- *     content, not a stale snapshot. The source_hash still short-circuits
- *     no-change entities, so the cost of re-walking is just I/O.
+ * `intelligence/wiki-import` with `preview: true` reads the vault and stages
+ * its own input. Accepting runs the same ability with `preview: false`, which
+ * reads the vault again. That keeps the stored action small whatever the size
+ * of the vault, and imports the latest content rather than an old snapshot.
+ * Unchanged pages are still skipped by their source hash.
  *
  * @package Intelligence\Abilities\Import
  * @since   0.11.0
@@ -31,6 +18,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once dirname( __DIR__, 2 ) . '/class-intelligence-pending-actions.php';
+
 class Intelligence_Pending_Wiki_Import_Handler {
 
 	public const KIND = 'wiki_import';
@@ -39,13 +28,13 @@ class Intelligence_Pending_Wiki_Import_Handler {
 	 * Wire the handler. Called once from register.php.
 	 */
 	public static function register(): void {
-		add_filter( 'datamachine_pending_action_handlers', array( self::class, 'register_handler' ) );
+		add_filter( 'wp_agent_pending_action_handlers', array( self::class, 'register_handler' ) );
 	}
 
 	/**
-	 * Filter callback — append our kind to DM's handler registry.
+	 * Filter callback — add our kind to the pending action handlers.
 	 *
-	 * @param mixed $handlers Current kind → handler config map.
+	 * @param mixed $handlers Current kind → handler map.
 	 * @return array
 	 */
 	public static function register_handler( $handlers ): array {
@@ -55,10 +44,7 @@ class Intelligence_Pending_Wiki_Import_Handler {
 		if ( isset( $handlers[ self::KIND ] ) ) {
 			return $handlers;
 		}
-		$handlers[ self::KIND ] = array(
-			'apply'       => array( self::class, 'apply' ),
-			'can_resolve' => array( self::class, 'can_resolve' ),
-		);
+		$handlers[ self::KIND ] = Intelligence_Pending_Actions::handler( array( self::class, 'apply' ), array( self::class, 'may_decide' ) );
 		return $handlers;
 	}
 
@@ -87,27 +73,10 @@ class Intelligence_Pending_Wiki_Import_Handler {
 	}
 
 	/**
-	 * Permission gate for resolving a staged import. Requires
-	 * `manage_options` because a vault import is a bulk write across
-	 * the whole wiki surface and can potentially overwrite existing
-	 * articles — not a per-post cap check.
-	 *
-	 * @param array  $payload  Stored PendingAction payload (unused).
-	 * @param string $decision Decision (unused — gate is symmetric).
-	 * @param int    $user_id  Resolving user id, 0 if unauthenticated.
-	 * @return bool|\WP_Error
+	 * Whether the current user may decide a staged import. An import writes
+	 * across the whole wiki, so it needs `manage_options`.
 	 */
-	public static function can_resolve( array $payload, string $decision, int $user_id ) {
-		if ( $user_id > 0 ) {
-			if ( user_can( $user_id, 'manage_options' ) ) {
-				return true;
-			}
-		} elseif ( current_user_can( 'manage_options' ) ) {
-			return true;
-		}
-		return new \WP_Error(
-			'intelligence_forbidden',
-			__( 'You do not have permission to resolve this wiki import.', 'intelligence' )
-		);
+	public static function may_decide(): bool {
+		return current_user_can( 'manage_options' );
 	}
 }

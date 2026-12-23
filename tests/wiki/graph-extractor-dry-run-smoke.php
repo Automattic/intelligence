@@ -13,6 +13,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	define( 'ABSPATH', dirname( __DIR__, 2 ) . '/' );
 }
 
+function wp_generate_uuid4(): string { return str_pad( (string) ( count( $GLOBALS['intel_pending_actions'] ?? array() ) + 1 ), 4, '0', STR_PAD_LEFT ); }
+
 if ( ! class_exists( 'WP_Post' ) ) {
 	class WP_Post {
 		public int $ID;
@@ -206,14 +208,6 @@ namespace DataMachine\Engine\AI {
 }
 
 namespace DataMachine\Engine\AI\Actions {
-	class PendingActionStore {
-		public static int $next = 1;
-
-		public static function generate_id(): string {
-			return 'pa-' . self::$next++;
-		}
-	}
-
 	class PendingActionHelper {
 		public static function stage( array $args ): array {
 			$GLOBALS['intel_pending_actions'][] = $args;

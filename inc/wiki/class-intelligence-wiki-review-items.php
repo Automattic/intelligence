@@ -119,7 +119,7 @@ class Intelligence_Wiki_Review_Items {
 	}
 
 	/**
-	 * Resolve one review item through Data Machine.
+	 * Resolve one review item through Agents API.
 	 *
 	 * @param string $action_id Pending action id.
 	 * @param string $root      Expected wiki root.
@@ -133,7 +133,7 @@ class Intelligence_Wiki_Review_Items {
 			return $item;
 		}
 
-		$datamachine_decision = self::datamachine_decision( $decision );
+		$pending_decision = self::pending_decision( $decision );
 		if ( 'keep_pending' === $decision ) {
 			return array(
 				'success'          => true,
@@ -148,7 +148,7 @@ class Intelligence_Wiki_Review_Items {
 			);
 		}
 
-		if ( '' === $datamachine_decision ) {
+		if ( '' === $pending_decision ) {
 			return new \WP_Error( 'intelligence_invalid_review_decision', __( 'Review decision must be accept, reject, or keep_pending.', 'intelligence' ) );
 		}
 
@@ -158,14 +158,10 @@ class Intelligence_Wiki_Review_Items {
 		}
 
 		$result = $resolve_ability->execute(
-			array_filter(
-				array(
-					'action_id' => $action_id,
-					'decision'  => $datamachine_decision,
-					'note'      => $note,
-					'reason'    => $note,
-				),
-				static fn( $value ): bool => '' !== $value
+			array(
+				'action_id' => $action_id,
+				'decision'  => $pending_decision,
+				'context'   => array_filter( array( 'note' => $note ) ),
 			)
 		);
 		if ( is_wp_error( $result ) ) {
@@ -176,18 +172,11 @@ class Intelligence_Wiki_Review_Items {
 			);
 		}
 
-		if ( empty( $result['success'] ) ) {
-			return new \WP_Error(
-				'intelligence_pending_action_resolve_failed',
-				(string) ( $result['message'] ?? __( 'Data Machine could not resolve the pending action.', 'intelligence' ) )
-			);
-		}
-
 		return array(
 			'success'          => true,
 			'id'               => $action_id,
 			'decision'         => $decision,
-			'pending_decision' => $datamachine_decision,
+			'pending_decision' => $pending_decision,
 			'result'           => $result,
 		);
 	}
@@ -236,8 +225,8 @@ class Intelligence_Wiki_Review_Items {
 			return new \WP_Error(
 				'intelligence_pending_actions_unavailable',
 				sprintf(
-					/* translators: %s: Data Machine ability name. */
-					__( 'Data Machine pending-action ability %s is unavailable. This review queue depends on Data Machine generic pending-action list/apply support.', 'intelligence' ),
+					/* translators: %s: ability name. */
+					__( 'The pending-action ability %s is unavailable. This review queue needs Data Machine and Agents API.', 'intelligence' ),
 					$name
 				)
 			);
@@ -250,7 +239,7 @@ class Intelligence_Wiki_Review_Items {
 		return trim( $root, "/ \t\n\r\0\x0B" );
 	}
 
-	private static function datamachine_decision( string $decision ): string {
+	private static function pending_decision( string $decision ): string {
 		return array(
 			'accept' => 'accepted',
 			'reject' => 'rejected',

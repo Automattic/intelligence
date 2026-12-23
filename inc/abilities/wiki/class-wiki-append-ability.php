@@ -165,8 +165,8 @@ class Intelligence_Wiki_Append_Ability extends Intelligence_Wiki_Ability_Base {
 			$merged = rtrim( $current_md, "\n" ) . $separator . ltrim( $addition, "\n" );
 		}
 
-		// Preview mode: stage for user approval using the unified PendingActionStore
-		// lane. The apply path replays execute() with `preview` stripped, so the
+		// Preview mode: stage for user approval as a pending
+		// action. The apply path replays execute() with `preview` stripped, so the
 		// merged body we show here is exactly what will be written on accept.
 		if ( ! empty( $input['preview'] ) ) {
 			$apply_input = $input;

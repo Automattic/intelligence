@@ -52,7 +52,7 @@ All abilities are registered with `wp_register_ability()` from `inc/abilities/re
 | `intelligence/update-config` | Update per-agent config: team, role, subscriptions, and context servers. |
 | `intelligence/provision-agent` | Enable Intelligence on a Data Machine agent (`agent`, else the current user's agent, else a newly created one) and save its Intelligence config. Requires Data Machine. |
 
-Destructive wiki abilities accept `preview: true` to stage the change as a Data Machine pending action instead of applying it.
+Destructive wiki abilities accept `preview: true` to stage the change as a pending action instead of applying it. Data Machine stages it, and Agents API stores it and applies it once when someone accepts it.
 
 Callers inside PHP should use `Intelligence_Ability_Invoker`, which resolves the ability, runs it, and turns missing abilities and `WP_Error` results into one envelope shape.
 

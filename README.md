@@ -17,7 +17,7 @@ Every feature is a WordPress ability, so the same behavior is available from WP-
 | WordPress 7.0+ | Required | Everything. Without it the plugin shows an admin notice and stays inactive. |
 | PHP 8.1+ | Required | — |
 | [Data Machine](https://github.com/Extra-Chill/data-machine) | Optional | Brains, agents and agent provisioning, agent memory, pipelines/flows (including the `wiki_upsert` step), scheduled refill and maintenance, review queues (pending actions, including wiki `preview=true` edits), AGENTS.md sections, and markdown/block conversion in the editor. The wiki (read and write), federated search/read, context servers, CLI, REST and abilities all work without it. |
-| [Agents API](https://github.com/Automattic/agents-api) | Optional | Background remote search with resumable continuations, and brain-scoped frontend chat. |
+| [Agents API](https://github.com/Automattic/agents-api) | Optional | Background remote search with resumable continuations, brain-scoped frontend chat, and approving staged wiki changes (0.58.0 or later). |
 | [MCP Adapter](https://github.com/WordPress/mcp-adapter) | Optional | Exposes Intelligence abilities as MCP tools to Claude, Cursor, and other MCP clients. |
 | [Markdown Database Integration](https://github.com/Automattic/markdown-database-integration) | Optional | Mirrors wiki posts to `.md` files on disk, with provenance frontmatter. |
 

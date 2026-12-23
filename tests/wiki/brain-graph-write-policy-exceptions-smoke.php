@@ -11,60 +11,16 @@
  */
 
 namespace DataMachine\Engine\AI\Actions {
-	class PendingActionStore {
-		public static function generate_id(): string {
-			return 'act_' . (string) ( count( $GLOBALS['intel_pending_store'] ?? array() ) + 1 );
-		}
-
-		public static function store( string $id, array $payload ): bool {
-			$GLOBALS['intel_pending_store'][ $id ] = array_merge(
-				array(
-					'action_id' => $id,
-					'status'    => 'pending',
-				),
-				$payload
-			);
-			return true;
-		}
-
-		public static function list( array $args ): array {
-			$rows   = array_values( $GLOBALS['intel_pending_store'] ?? array() );
-			$kind   = (string) ( $args['kind'] ?? '' );
-			$status = (string) ( $args['status'] ?? '' );
-			$limit  = max( 0, (int) ( $args['limit'] ?? 0 ) );
-
-			$rows = array_values(
-				array_filter(
-					$rows,
-					static function ( array $row ) use ( $kind, $status ): bool {
-						if ( '' !== $kind && $kind !== (string) ( $row['kind'] ?? '' ) ) {
-							return false;
-						}
-						if ( '' !== $status && $status !== (string) ( $row['status'] ?? '' ) ) {
-							return false;
-						}
-						return true;
-					}
-				)
-			);
-
-			return $limit > 0 ? array_slice( $rows, 0, $limit ) : $rows;
-		}
-	}
-
 	class PendingActionHelper {
 		public static function stage( array $args ): array {
-			$action_id = (string) ( $args['action_id'] ?? PendingActionStore::generate_id() );
-			PendingActionStore::store(
-				$action_id,
-				array(
+			$action_id = (string) $args['action_id'];
+			$GLOBALS['intel_pending_store'][ $action_id ] = array(
 					'kind'         => (string) ( $args['kind'] ?? '' ),
 					'summary'      => (string) ( $args['summary'] ?? '' ),
 					'apply_input'  => (array) ( $args['apply_input'] ?? array() ),
 					'preview_data' => (array) ( $args['preview_data'] ?? array() ),
 					'context'      => (array) ( $args['context'] ?? array() ),
-				)
-			);
+				);
 
 			return array(
 				'staged'       => true,
@@ -81,6 +37,8 @@ namespace {
 	if ( ! defined( 'ABSPATH' ) ) {
 		define( 'ABSPATH', dirname( __DIR__, 2 ) . '/' );
 	}
+
+function wp_generate_uuid4(): string { return str_pad( (string) ( count( $GLOBALS['intel_pending_store'] ?? array() ) + 1 ), 4, '0', STR_PAD_LEFT ); }
 
 	if ( ! defined( 'ARRAY_A' ) ) {
 		define( 'ARRAY_A', 'ARRAY_A' );

@@ -228,20 +228,12 @@ class Intelligence_Wiki_Maintain_Task extends SystemTask {
 			return $handlers;
 		}
 
-		$handlers[ Intelligence_Wiki_Maintenance_Pending_Action::KIND ] = array(
-			'apply'       => array( Intelligence_Wiki_Maintenance_Pending_Action::class, 'apply_pending_action' ),
-			'can_resolve' => array( Intelligence_Wiki_Maintenance_Pending_Action::class, 'can_resolve_pending_action' ),
+		$handlers[ Intelligence_Wiki_Maintenance_Pending_Action::KIND ] = Intelligence_Pending_Actions::handler(
+			array( Intelligence_Wiki_Maintenance_Pending_Action::class, 'apply_pending_action' ),
+			array( Intelligence_Wiki_Maintenance_Pending_Action::class, 'may_decide_pending_action' )
 		);
 
 		return $handlers;
-	}
-
-	public static function apply_pending_action( array $apply_input ): array {
-		return Intelligence_Wiki_Maintenance_Pending_Action::apply_pending_action( $apply_input );
-	}
-
-	public static function can_resolve_pending_action( array $payload, string $decision, int $user_id ) {
-		return Intelligence_Wiki_Maintenance_Pending_Action::can_resolve_pending_action( $payload, $decision, $user_id );
 	}
 
 	/**
@@ -617,7 +609,7 @@ class Intelligence_Wiki_Maintain_Task extends SystemTask {
 	 * Collect root-scoped pending decisions for maintainer review output.
 	 *
 	 * The maintainer workflow owns surfacing these queues, but resolution still
-	 * goes through Data Machine PendingAction approval handlers.
+	 * goes through the Agents API approval handlers.
 	 *
 	 * @param array $scope Scope metadata.
 	 * @param int   $limit Maximum decisions per kind.

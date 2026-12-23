@@ -9,122 +9,38 @@
  * @package Intelligence\Tests
  */
 
-namespace DataMachine\Engine\AI\Actions {
-	class PendingActionStore {
-		public static function generate_id(): string {
-			return 'act_' . (string) ( count( $GLOBALS['intel_pending_store'] ?? array() ) + 1 );
-		}
-
-		public static function store( string $id, array $payload ): bool {
-			$GLOBALS['intel_pending_store'][ $id ] = array_merge(
-				array(
-					'action_id' => $id,
-					'status'    => 'pending',
-				),
-				$payload
-			);
-			return true;
-		}
-
-		public static function list( array $args ): array {
-			$rows   = array_values( $GLOBALS['intel_pending_store'] ?? array() );
-			$kind   = (string) ( $args['kind'] ?? '' );
-			$status = (string) ( $args['status'] ?? '' );
-			$limit  = max( 0, (int) ( $args['limit'] ?? 0 ) );
-
-			$rows = array_values(
-				array_filter(
-					$rows,
-					static function ( array $row ) use ( $kind, $status ): bool {
-						if ( '' !== $kind && $kind !== (string) ( $row['kind'] ?? '' ) ) {
-							return false;
-						}
-						if ( '' !== $status && $status !== (string) ( $row['status'] ?? '' ) ) {
-							return false;
-						}
-						return true;
-					}
-				)
-			);
-
-			return $limit > 0 ? array_slice( $rows, 0, $limit ) : $rows;
-		}
-	}
-
-	class PendingActionHelper {
-		public static function stage( array $args ): array {
-			$action_id = (string) ( $args['action_id'] ?? PendingActionStore::generate_id() );
-			PendingActionStore::store(
-				$action_id,
-				array(
-					'kind'         => (string) ( $args['kind'] ?? '' ),
-					'summary'      => (string) ( $args['summary'] ?? '' ),
-					'apply_input'  => (array) ( $args['apply_input'] ?? array() ),
-					'preview_data' => (array) ( $args['preview_data'] ?? array() ),
-					'context'      => (array) ( $args['context'] ?? array() ),
-				)
-			);
-
-			return array(
-				'staged'       => true,
-				'action_id'    => $action_id,
-				'kind'         => (string) ( $args['kind'] ?? '' ),
-				'summary'      => (string) ( $args['summary'] ?? '' ),
-				'resolve_with' => 'resolve_pending_action',
-			);
-		}
-	}
-}
-
 namespace {
-	if ( ! defined( 'ABSPATH' ) ) {
-		define( 'ABSPATH', dirname( __DIR__, 2 ) . '/' );
-	}
+	require_once dirname( __DIR__ ) . '/_agents-api-approvals.php';
 
-	if ( ! defined( 'ARRAY_A' ) ) {
-		define( 'ARRAY_A', 'ARRAY_A' );
-	}
-
-	function __( $text, $_domain = 'default' ) { return $text; }
-	function sanitize_title( string $title ): string {
-		$title = strtolower( trim( $title ) );
-		$title = preg_replace( '/[^a-z0-9]+/', '-', $title );
-		return trim( (string) $title, '-' );
-	}
-	function get_option( string $key, $default_value = false ) { return $GLOBALS['intel_options'][ $key ] ?? $default_value; }
-	function update_option( string $key, $value, $_autoload = null ): bool { $GLOBALS['intel_options'][ $key ] = $value; return true; }
 	function current_time( string $_type ): string { return '2026-05-03 12:00:00'; }
-	function wp_json_encode( $value ): string { $encoded = json_encode( $value ); return false === $encoded ? '' : $encoded; }
 	function wp_strip_all_tags( string $text ): string { return strip_tags( $text ); }
 	function esc_url_raw( string $url ): string { $clean = filter_var( $url, FILTER_SANITIZE_URL ); return false === $clean ? '' : $clean; }
-	function dbDelta( string $_sql ): void {}
-	function user_can( int $_user_id, string $_capability, int $_post_id = 0 ): bool { return true; }
-	function current_user_can( string $_capability, int $_post_id = 0 ): bool { return true; }
-	function is_wp_error( $value ): bool { return $value instanceof WP_Error; }
 
-	class WP_Error {
-		public function __construct( public string $code, public string $message ) {}
-		public function get_error_message(): string { return $this->message; }
-	}
-
-	class Intelligence_Graph_Auto_Write_Test_WPDB {
-		public string $prefix = 'wp_';
+	/** Keeps graph rows in arrays. Everything else goes to the real pending action tables. */
+	class Intelligence_Graph_Auto_Write_Test_WPDB extends wpdb {
 		public array $entities = array();
 		public array $relations = array();
 		private int $entity_next_id = 1;
 		private int $relation_next_id = 1;
 
-		public function get_charset_collate(): string { return 'DEFAULT CHARSET=utf8mb4'; }
-		public function prepare( string $query, ...$args ): array { return array( 'query' => $query, 'args' => $args ); }
-		public function insert( string $table, array $data ): bool {
+		public function prepare( string $sql, ...$args ): string {
+			return str_contains( $sql, 'intelligence_wiki_graph' ) ? json_encode( array( 'query' => $sql, 'args' => $args ) ) : parent::prepare( $sql, ...$args );
+		}
+		public function get_results( string $sql, string $format ): array {
+			return str_contains( $sql, 'intelligence_wiki_graph' ) ? array() : parent::get_results( $sql, $format );
+		}
+		public function insert( string $table, array $data ): int|false {
+			if ( ! str_contains( $table, 'intelligence_wiki_graph' ) ) {
+				return parent::insert( $table, $data );
+			}
 			if ( str_contains( $table, 'entities' ) ) {
 				$data['id'] = $this->entity_next_id++;
 				$this->entities[] = $data;
-				return true;
+				return 1;
 			}
 			$data['id'] = $this->relation_next_id++;
 			$this->relations[] = $data;
-			return true;
+			return 1;
 		}
 		public function update( string $table, array $data, array $where ): bool {
 			$rows = str_contains( $table, 'entities' ) ? 'entities' : 'relations';
@@ -137,6 +53,7 @@ namespace {
 			return false;
 		}
 		public function get_row( $prepared, $_output = ARRAY_A ) {
+			$prepared = json_decode( $prepared, true );
 			$query = $prepared['query'];
 			$args  = $prepared['args'];
 			if ( str_contains( $query, 'intelligence_wiki_graph_entities' ) ) {
@@ -169,9 +86,12 @@ namespace {
 		exit( 1 );
 	}
 
-	$GLOBALS['wpdb']                = new Intelligence_Graph_Auto_Write_Test_WPDB();
-	$GLOBALS['intel_options']       = array();
-	$GLOBALS['intel_pending_store'] = array();
+	$GLOBALS['wpdb'] = new Intelligence_Graph_Auto_Write_Test_WPDB();
+
+	/** IDs of the undecided graph exceptions. */
+	function intel_pending_ids(): array {
+		return array_column( Intelligence_Pending_Actions::list_pending( 'wiki_graph_exception', 200 ), 'action_id' );
+	}
 
 	require_once dirname( __DIR__, 2 ) . '/inc/wiki/class-intelligence-wiki-graph-store.php';
 	require_once dirname( __DIR__, 2 ) . '/inc/wiki/class-intelligence-wiki-graph-canonicalizer.php';
@@ -250,7 +170,7 @@ namespace {
 	intel_assert( 1 === (int) $dry_run['policy']['rejected_count'], 'dry-run auto-rejects low-confidence-only relation' );
 	intel_assert( in_array( 'confidence_below_threshold', (array) ( $dry_run['rejected'][0]['reasons'] ?? array() ), true ), 'low-confidence-only relation records confidence rejection reason', (string) wp_json_encode( $dry_run ) );
 	intel_assert( 0 === count( $GLOBALS['wpdb']->relations ), 'dry-run does not write graph relations' );
-	intel_assert( 0 === count( $GLOBALS['intel_pending_store'] ), 'dry-run does not stage PendingActions' );
+	intel_assert( 0 === count( intel_pending_ids() ), 'dry-run does not stage PendingActions' );
 
 	echo "\n[1b] Full-payload relation conflicts are staged, not batch-written\n";
 	$conflict_payload = $payload;
@@ -274,16 +194,16 @@ namespace {
 
 	echo "\n[2] Auto-write writes safe facts and stages exceptions\n";
 	$written = Intelligence_Wiki_Graph_Write_Policy::run( 'acme', $payload, $graph_config, array( 'auto_write' => true, 'stage_exceptions' => true ) );
-	intel_assert( true === $written['success'], 'auto-write succeeds with PendingAction stubs available', (string) wp_json_encode( $written ) );
+	intel_assert( true === $written['success'], 'auto-write succeeds and stages through Data Machine', (string) wp_json_encode( $written ) );
 	intel_assert( 1 === count( $GLOBALS['wpdb']->relations ), 'only the safe relation is written' );
-	intel_assert( 1 === count( $GLOBALS['intel_pending_store'] ), 'only the reviewable exception PendingAction is staged' );
+	intel_assert( 1 === count( intel_pending_ids() ), 'only the reviewable exception PendingAction is staged' );
 	intel_assert( 1 === (int) $written['policy']['rejected_count'], 'low-confidence-only relation is rejected during auto-write' );
 	intel_assert( in_array( $GLOBALS['wpdb']->relations[0]['predicate'], array( 'runs_on', 'runs-on' ), true ), 'safe relation predicate is stored' );
 
 	echo "\n[2b] Repeated exception staging reuses existing pending actions\n";
 	$repeated = Intelligence_Wiki_Graph_Write_Policy::run( 'acme', $payload, $graph_config, array( 'auto_write' => true, 'stage_exceptions' => true ) );
 	intel_assert( true === $repeated['success'], 'repeated auto-write succeeds', (string) wp_json_encode( $repeated ) );
-	intel_assert( 1 === count( $GLOBALS['intel_pending_store'] ), 'duplicate exceptions do not create more PendingActions' );
+	intel_assert( 1 === count( intel_pending_ids() ), 'duplicate exceptions do not create more PendingActions' );
 	intel_assert( true === (bool) ( $repeated['pending_actions'][0]['duplicate'] ?? false ), 'first repeated exception is reported as duplicate' );
 
 	echo "\n[3] Hard validation failures are rejected, not staged\n";
@@ -293,7 +213,7 @@ namespace {
 	$rejected = Intelligence_Wiki_Graph_Write_Policy::run( 'acme', $bad, $graph_config, array( 'auto_write' => true, 'stage_exceptions' => true ) );
 	intel_assert( true === $rejected['success'], 'candidate with missing entity is auto-rejected without failing the job' );
 	intel_assert( 1 === (int) $rejected['policy']['rejected_count'], 'hard rejection is counted' );
-	intel_assert( 1 === count( $GLOBALS['intel_pending_store'] ), 'hard rejection does not add PendingActions' );
+	intel_assert( 1 === count( intel_pending_ids() ), 'hard rejection does not add PendingActions' );
 	intel_assert( in_array( 'validator_rejected', (array) ( $rejected['rejected'][0]['reasons'] ?? array() ), true ), 'hard rejection records validator_rejected reason', (string) wp_json_encode( $rejected ) );
 
 	echo "\n[3b] Predicate policy rejections are auto-rejected, not staged\n";
@@ -313,21 +233,19 @@ namespace {
 	$predicate_result = Intelligence_Wiki_Graph_Write_Policy::run( 'acme', $predicate_rejected, $graph_config, array( 'auto_write' => true, 'stage_exceptions' => true ) );
 	intel_assert( true === $predicate_result['success'], 'predicate policy rejection does not fail the job' );
 	intel_assert( 1 === (int) $predicate_result['policy']['rejected_count'], 'predicate policy rejection is counted' );
-	intel_assert( 1 === count( $GLOBALS['intel_pending_store'] ), 'predicate policy rejection does not stage PendingActions' );
+	intel_assert( 1 === count( intel_pending_ids() ), 'predicate policy rejection does not stage PendingActions' );
 	intel_assert( in_array( 'validator_rejected', (array) ( $predicate_result['rejected'][0]['reasons'] ?? array() ), true ), 'predicate policy rejection records validator_rejected reason' );
 
-	echo "\n[4] Approved PendingAction applies through graph store\n";
-	$pending = array_values( $GLOBALS['intel_pending_store'] )[0];
-	$system_allowed = Intelligence_Wiki_Graph_Write_Policy::can_resolve_pending_action(
-		(array) $pending,
-		'accepted',
-		0,
-		array( 'resolver' => 'system:wiki-graph-maintain-ai-review' )
-	);
-	intel_assert( true === $system_allowed, 'graph maintenance system resolver may resolve graph exceptions' );
-	$applied = Intelligence_Wiki_Graph_Write_Policy::apply_pending_action( (array) $pending['apply_input'] );
-	intel_assert( true === $applied['success'], 'approved graph exception applies successfully' );
-	intel_assert( 2 === count( $GLOBALS['wpdb']->relations ), 'approved exception writes one additional relation' );
+	echo "\n[4] An approved exception is written once, for someone who may edit its page\n";
+	add_filter( 'wp_agent_pending_action_handlers', array( Intelligence_Wiki_Graph_Write_Policy::class, 'register_pending_action_handler' ) );
+	$action_id = intel_pending_ids()[0];
+	intel_assert( is_wp_error( intel_decide( $action_id, 'accepted' ) ), 'someone who cannot edit the page is refused' );
+	intel_assert( 1 === count( $GLOBALS['wpdb']->relations ), 'a refusal writes nothing' );
+	$GLOBALS['intel_user_caps'][1][] = 'edit_post:12';
+	$accepted = intel_decide( $action_id, 'accepted' );
+	intel_assert( ! is_wp_error( $accepted ), 'someone who can edit the page may accept it', is_wp_error( $accepted ) ? $accepted->get_error_message() : '' );
+	intel_assert( is_wp_error( intel_decide( $action_id, 'accepted' ) ), 'accepting it again is refused' );
+	intel_assert( 2 === count( $GLOBALS['wpdb']->relations ), 'the exception writes one relation' );
 
 	echo "\nWiki graph auto-write policy smoke passed.\n";
 }

@@ -20,17 +20,12 @@
  */
 
 namespace DataMachine\Engine\AI\Actions {
-	class PendingActionStore {
-		public static function generate_id(): string {
-			return 'act_' . bin2hex( random_bytes( 8 ) );
-		}
-	}
 	class PendingActionHelper {
 		public static function stage( array $args ): array {
 			$GLOBALS['__staged'] = $args;
 			return array(
 				'staged'    => true,
-				'action_id' => $args['action_id'] ?? PendingActionStore::generate_id(),
+				'action_id' => $args['action_id'],
 				'kind'      => $args['kind'] ?? '',
 				'summary'   => $args['summary'] ?? '',
 				'preview'   => $args['preview_data'] ?? array(),
@@ -60,6 +55,8 @@ foreach ( array( 'file.php', 'image.php', 'media.php' ) as $stub ) {
 if ( ! defined( 'ABSPATH' ) ) {
 	define( 'ABSPATH', $tmp_abspath );
 }
+
+function wp_generate_uuid4(): string { return bin2hex( random_bytes( 8 ) ); }
 
 // ---------- WP stubs ----------
 if ( ! function_exists( '__' ) ) { function __( $t, $_d = '' ) { return $t; } }

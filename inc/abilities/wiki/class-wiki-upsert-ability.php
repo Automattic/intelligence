@@ -32,6 +32,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once dirname( __DIR__, 2 ) . '/class-intelligence-pending-actions.php';
+
 require_once __DIR__ . '/class-wiki-mutation-outcome.php';
 
 class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
@@ -47,17 +49,19 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 	 */
 	public static function register_pending_action_handlers(): void {
 		add_filter(
-			'datamachine_pending_action_handlers',
+			'wp_agent_pending_action_handlers',
 			static function ( $handlers ): array {
 				if ( ! is_array( $handlers ) ) {
 					$handlers = array();
 				}
 
 				if ( ! isset( $handlers[ self::PENDING_ACTION_KIND ] ) ) {
-					$handlers[ self::PENDING_ACTION_KIND ] = array(
-						'apply'       => array( self::class, 'apply_pending_action' ),
-						'can_resolve' => array( self::class, 'can_resolve_pending_action' ),
-					);
+					$handlers[ self::PENDING_ACTION_KIND ] = Intelligence_Pending_Actions::handler( array( self::class, 'apply_pending_action' ), array( self::class, 'may_decide_pending_action' ) );
+				}
+
+				// Text with private identifiers can't be published by approval, only turned down.
+				if ( ! isset( $handlers[ self::PRIVATE_IDENTIFIER_PENDING_ACTION_KIND ] ) ) {
+					$handlers[ self::PRIVATE_IDENTIFIER_PENDING_ACTION_KIND ] = Intelligence_Pending_Actions::handler( null );
 				}
 
 				return $handlers;
@@ -81,21 +85,14 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 	}
 
 	/**
-	 * Gate generated-page PendingAction resolution to users who can edit wiki pages.
+	 * Whether the current user may decide a generated page. Accepting needs `edit_pages`.
+	 *
+	 * @param \AgentsAPI\AI\Approvals\WP_Agent_Pending_Action $action    Staged page.
+	 * @param bool                                            $accepting Whether the decision is to accept.
 	 */
-	public static function can_resolve_pending_action( array $payload, string $decision, int $user_id ) {
-		if ( 'accepted' !== $decision ) {
-			return true;
-		}
-
-		if ( $user_id > 0 ? user_can( $user_id, 'edit_pages' ) : current_user_can( 'edit_pages' ) ) {
-			return true;
-		}
-
-		return new \WP_Error(
-			'intelligence_forbidden',
-			__( 'You do not have permission to resolve this generated wiki action.', 'intelligence' )
-		);
+	public static function may_decide_pending_action( \AgentsAPI\AI\Approvals\WP_Agent_Pending_Action $action, bool $accepting ): bool {
+		unset( $action );
+		return ! $accepting || current_user_can( 'edit_pages' );
 	}
 
 	protected static function config(): array {
@@ -1477,15 +1474,14 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 	 * @return array
 	 */
 	private static function stage_generated_page_decision( array $input, array $identity, array $candidates ): array {
-		if ( ! class_exists( '\DataMachine\Engine\AI\Actions\PendingActionHelper' )
-			|| ! class_exists( '\DataMachine\Engine\AI\Actions\PendingActionStore' ) ) {
+		if ( ! class_exists( '\DataMachine\Engine\AI\Actions\PendingActionHelper' ) ) {
 			return array(
 				'success' => false,
 				'message' => Intelligence_Runtime_Capabilities::data_machine_required_message( 'Generated-page review staging' ),
 			);
 		}
 
-		$action_id = \DataMachine\Engine\AI\Actions\PendingActionStore::generate_id();
+		$action_id = Intelligence_Pending_Actions::generate_id();
 		$summary   = sprintf(
 			'Review generated wiki page "%s" before create; %d similar root-scoped candidate(s) were found.',
 			(string) ( $input['title'] ?? '' ),
@@ -1540,15 +1536,14 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 	 * @return array
 	 */
 	private static function stage_generated_page_private_identifier_review( array $input, array $identity, array $findings ): array {
-		if ( ! class_exists( '\DataMachine\Engine\AI\Actions\PendingActionHelper' )
-			|| ! class_exists( '\DataMachine\Engine\AI\Actions\PendingActionStore' ) ) {
+		if ( ! class_exists( '\DataMachine\Engine\AI\Actions\PendingActionHelper' ) ) {
 			return array(
 				'success' => false,
 				'message' => Intelligence_Runtime_Capabilities::data_machine_required_message( 'Generated-page review staging' ),
 			);
 		}
 
-		$action_id = \DataMachine\Engine\AI\Actions\PendingActionStore::generate_id();
+		$action_id = Intelligence_Pending_Actions::generate_id();
 		$summary   = sprintf(
 			'Review generated wiki page "%s" before publish; private identifier patterns were detected.',
 			(string) ( $input['title'] ?? '' )
