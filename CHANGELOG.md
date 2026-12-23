@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.6.0] - 2026-12-23
+
+### Added
+- limit an article to certain people or roles
+
 ## [1.5.0] - 2026-12-23
 
 ### Added
