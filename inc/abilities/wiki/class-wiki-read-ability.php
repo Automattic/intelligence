@@ -115,6 +115,13 @@ class Intelligence_Wiki_Read_Ability extends Intelligence_Wiki_Ability_Base {
 			return $not_found;
 		}
 
+		if ( ! Intelligence_Wiki_Public_Read_Policy::can_read_limited_article( (int) $post_id ) ) {
+			return $privileged ? array(
+				'success' => false,
+				'message' => Intelligence_Wiki_Post_Path_Resolver::not_found( $slug )->get_error_message(),
+			) : $not_found;
+		}
+
 		if ( ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_result( (int) $post_id, (string) $post->post_status, $post ) ) {
 			if ( ! $privileged ) {
 				return $not_found;

@@ -169,9 +169,10 @@ class Intelligence_Wiki_Related_Access {
 
 	/**
 	 * Map read caps on unreadable wiki posts (and their attachments and
-	 * revisions) to `do_not_allow` for the current principal.
+	 * revisions) to `do_not_allow` for the current principal. A reader list
+	 * also closes edit and delete caps, for every user it leaves out.
 	 *
-	 * Checks for other users (for example `user_can()` in notifications) are
+	 * Other checks for other users (for example `user_can()` in notifications) are
 	 * left to core because the read policy is evaluated for the current
 	 * principal. Principals who can edit the wiki post keep read access.
 	 *
@@ -182,7 +183,19 @@ class Intelligence_Wiki_Related_Access {
 	 * @return mixed
 	 */
 	public static function filter_map_meta_cap( $caps, $cap = '', $user_id = 0, $args = array() ) {
-		if ( self::$mapping || ! is_array( $caps ) || empty( $args[0] ) || ! is_numeric( $args[0] ) || ! in_array( $cap, self::read_caps(), true ) ) {
+		if ( ! is_array( $caps ) || empty( $args[0] ) || ! is_numeric( $args[0] ) ) {
+			return $caps;
+		}
+		if ( in_array( $cap, array_merge( self::read_caps(), array( 'edit_post', 'edit_page', 'delete_post', 'delete_page' ) ), true ) ) {
+			// A reader list binds editors too, and can be decided for any user.
+			$wiki = self::governing_wiki_post( (int) $args[0] );
+			if ( null !== $wiki && ( (int) get_current_user_id() === (int) $user_id
+				? Intelligence_Wiki_Public_Read_Policy::withholds_article( (int) $wiki->ID )
+				: ! Intelligence_Wiki_Public_Read_Policy::can_read_limited_article( (int) $wiki->ID, (int) $user_id ) ) ) {
+				return array( 'do_not_allow' );
+			}
+		}
+		if ( self::$mapping || ! in_array( $cap, self::read_caps(), true ) ) {
 			return $caps;
 		}
 		if ( (int) get_current_user_id() !== (int) $user_id ) {

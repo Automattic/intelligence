@@ -88,6 +88,24 @@ get_user_by( 'login', 'sam' )->add_cap( 'intelligence_read_wiki' );
 
 It opens the published wiki: the front end, `/wp/v2/wiki`, the wiki read abilities, and the graph and chronology routes in the table above. Drafts, private-status articles, password-protected content, and articles citing restricted sources stay hidden. Federated search and read, connected sources, corpus, memory, explain, patterns, YouTube, and all writes still need their own capabilities. `wiki-brain-list` also stays on `intelligence_read`, because its article counts include articles a wiki reader cannot open.
 
+### Limiting an article to certain people
+
+An article can carry a list of user IDs and role slugs that may read it. A person who matches a listed user or a listed role can read it, if they may read the wiki at all: the list narrows access and never opens a private wiki or a restricted source. Administrators (`manage_options`) and the article's author can always read it. An article without a list behaves as described above. Lists apply to `public` wikis too.
+
+People who can edit the article set the list with `readers`, on the `intelligence/wiki-create` and `intelligence/wiki-update` abilities or on core REST:
+
+```bash
+curl -X POST https://example.com/wp-json/wp/v2/wiki/123 \
+  -u user:app-password -H 'Content-Type: application/json' \
+  -d '{"readers":{"users":[7,12],"roles":["editor"]}}'
+```
+
+The submitted list replaces the stored one, and `{"users":[],"roles":[]}` removes the limit. An unknown user ID or role rejects the whole write with an error naming it. Only people who may edit the article see `readers` in responses (in core REST, with `context=edit`).
+
+For everyone else the article looks like one that does not exist, on every surface: abilities, REST, search and its counts, trees, graph, backlinks, revisions, feeds, sitemaps, embeds, exports, templates, and federated search. That includes editors who are not on the list, who cannot edit or delete it either. Pages below a limited article keep their own access and do not name the parent. Attachments and comments follow the article. A file's direct upload URL is served by the web server and is not covered.
+
+When a bot acts for someone, both the bot's user and that person must be allowed to read the article, so an update cannot widen an article the person cannot read. The check runs on every request: a removed user or role loses access on the next read. WP-CLI, cron, and queue runs without a user act as the system and still see the article. Pages showing a limited article are sent with no-cache headers.
+
 ### Wiki taxonomies
 
 The wiki has its own taxonomies, the hierarchical `wiki_category` and the flat `wiki_tag`, and does not share the site's core `category` and `post_tag`. They follow the wiki visibility like the post type does: with `private` they are not `public` (no sitemaps, nav menus, or tag cloud) but stay queryable and in REST behind the same gate. Use `intelligence_wiki_taxonomy_args` to adjust their registration args. The `terms` input of wiki abilities, REST, and CLI takes `wiki_category` and `wiki_tag`; the older `category` and `post_tag` names map to them.

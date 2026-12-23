@@ -76,11 +76,29 @@ class WikiAddDocumentTest extends WP_UnitTestCase {
 		self::assertSame( array(), get_posts( array( 'post_type' => 'wiki', 'post_status' => 'any' ) ) );
 	}
 
+	public function test_a_limited_article_is_not_revealed(): void {
+		add_filter( 'intelligence_wiki_document_text', static fn() => 'Secret text.' );
+		$this->expect_plain_write();
+		$attachment = $this->attach( self::PDF );
+		$limited    = $this->add( $attachment )['article']['id'];
+		update_post_meta( $limited, Intelligence_Wiki_Public_Read_Policy::META_READERS, array( 'users' => array( get_current_user_id() ), 'roles' => array() ) );
+
+		$editor = self::factory()->user->create_and_get( array( 'role' => 'editor' ) );
+		$editor->add_cap( Intelligence_Capabilities::READ );
+		wp_set_current_user( $editor->ID );
+		$own = $this->add( $attachment );
+
+		self::assertSame( 'created', $own['action'] );
+		self::assertNotSame( $limited, $own['article']['id'] );
+	}
+
 	/**
-	 * The bootstrap declares Data Machine active without loading it, so the upsert looks for its ability first.
+	 * The core test bootstrap declares Data Machine active without loading it, so looking up its ability is reported.
 	 */
 	private function expect_plain_write(): void {
-		$this->setExpectedIncorrectUsage( 'WP_Abilities_Registry::get_registered' );
+		if ( ! wp_has_ability( 'datamachine/upsert-post' ) ) {
+			$this->setExpectedIncorrectUsage( 'WP_Abilities_Registry::get_registered' );
+		}
 	}
 
 	private function add( int $attachment ): array {

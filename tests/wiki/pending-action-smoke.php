@@ -225,6 +225,7 @@ if ( ! function_exists( '__' ) ) {
 
 if ( ! class_exists( 'Intelligence_Wiki_Helpers' ) ) {
 	class Intelligence_Wiki_Helpers {
+		public static function is_withheld( int $post_id ): bool { return false; }
 		public static function resolve_article_id( string $identifier ) {
 			if ( is_numeric( $identifier ) ) {
 				$id = (int) $identifier;

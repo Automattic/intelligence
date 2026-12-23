@@ -308,7 +308,21 @@ class Intelligence_Wiki_Helpers {
 			return self::resolve_article_id( $parent_ref );
 		}
 
-		return self::resolve_or_create_parent_path( $parent_ref, $leaf_status );
+		$parent_id = self::resolve_or_create_parent_path( $parent_ref, $leaf_status );
+		if ( is_int( $parent_id ) && self::is_withheld( $parent_id ) ) {
+			return Intelligence_Wiki_Post_Path_Resolver::not_found( $parent_ref );
+		}
+
+		return $parent_id;
+	}
+
+	/**
+	 * Whether an article's reader list hides it from the current principal.
+	 *
+	 * @param int $post_id Wiki post ID.
+	 */
+	public static function is_withheld( int $post_id ): bool {
+		return Intelligence_Wiki_Post_Path_Resolver::is_withheld( $post_id );
 	}
 
 	// ------------------------------------------------------------------
@@ -507,6 +521,11 @@ class Intelligence_Wiki_Helpers {
 			$article['root'] = Intelligence_Wiki_Roots::for_path( $path );
 		}
 
+		$readers = class_exists( 'Intelligence_Wiki_Public_Read_Policy' ) ? Intelligence_Wiki_Public_Read_Policy::visible_readers( (int) $post->ID ) : null;
+		if ( null !== $readers ) {
+			$article['readers'] = $readers;
+		}
+
 		return $article;
 	}
 
@@ -586,6 +605,8 @@ class Intelligence_Wiki_Helpers {
 	/**
 	 * Build the full path for a wiki article (e.g. "architecture/shared-wikis-via-git").
 	 *
+	 * An ancestor the reader list hides ends the path like a missing one.
+	 *
 	 * @param \WP_Post $post The wiki post.
 	 * @return string Full slug path.
 	 */
@@ -595,7 +616,7 @@ class Intelligence_Wiki_Helpers {
 
 		while ( $current->post_parent ) {
 			$current = get_post( $current->post_parent );
-			if ( ! $current instanceof \WP_Post ) {
+			if ( ! $current instanceof \WP_Post || self::is_withheld( (int) $current->ID ) ) {
 				break;
 			}
 			array_unshift( $parts, $current->post_name );

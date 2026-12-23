@@ -34,6 +34,7 @@ function wp_trash_post( int $id ) { return $GLOBALS['wiki_mutation_error'] ?: ge
 function get_posts( array $args ): array { return array(); }
 function wp_strip_all_tags( string $value ): string { return strip_tags( $value ); }
 class Intelligence_Wiki_Helpers {
+	public static function is_withheld( int $post_id ): bool { return false; }
 	public static function resolve_article_id( string $slug ) { return isset( $GLOBALS['wiki_mutation_posts'][ (int) $slug ] ) ? (int) $slug : new WP_Error( 'not_found', 'Not found' ); }
 	public static function format_article( $post ): array { return array( 'id' => $post->ID, 'title' => $post->post_title ); }
 	public static function sanitize_write_status( string $status ): ?string { return $status; }
@@ -43,6 +44,7 @@ class Intelligence_Wiki_Helpers {
 abstract class Intelligence_Wiki_Ability_Base {
 }
 
+require_once dirname( __DIR__, 2 ) . '/inc/wiki/class-intelligence-wiki-public-read-policy.php';
 require_once dirname( __DIR__, 2 ) . '/inc/abilities/wiki/class-wiki-append-ability.php';
 require_once dirname( __DIR__, 2 ) . '/inc/abilities/wiki/class-wiki-update-ability.php';
 require_once dirname( __DIR__, 2 ) . '/inc/abilities/wiki/class-wiki-patch-ability.php';

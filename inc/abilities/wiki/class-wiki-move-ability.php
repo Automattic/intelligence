@@ -141,7 +141,7 @@ class Intelligence_Wiki_Move_Ability extends Intelligence_Wiki_Ability_Base {
 			unset( $apply_input['preview'] );
 
 			$post            = get_post( $post_id );
-			$old_parent_id   = (int) $post->post_parent;
+			$old_parent_id   = Intelligence_Wiki_Helpers::is_withheld( (int) $post->post_parent ) ? 0 : (int) $post->post_parent;
 			$old_parent_name = $old_parent_id ? get_post( $old_parent_id )->post_title : '(top level)';
 			$new_parent_name = $new_parent ? get_post( $new_parent )->post_title : '(top level)';
 

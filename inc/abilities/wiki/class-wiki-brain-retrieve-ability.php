@@ -375,7 +375,7 @@ class Intelligence_Wiki_Brain_Retrieve_Ability extends Intelligence_Wiki_Ability
 			$post_id      = (int) ( $article['id'] ?? 0 );
 			$sources      = class_exists( 'Intelligence_Wiki_Provenance' ) && $post_id > 0 ? Intelligence_Wiki_Provenance::get_sources( $post_id ) : array();
 
-			if ( ! Intelligence_Wiki_Public_Read_Policy::can_read_sources( $sources, $post_id ) ) {
+			if ( ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_post_sources( $post_id ) ) {
 				++$omitted;
 				continue;
 			}

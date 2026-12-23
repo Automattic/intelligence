@@ -42,6 +42,9 @@ final class PrivateReadCapabilityTest extends TestCase {
 	protected function tearDown(): void {
 		wp_set_current_user( 0 );
 		remove_filter( 'intelligence_read_capability', array( self::class, 'filtered_capability' ) );
+		remove_all_filters( 'intelligence_current_principal_metadata' );
+		remove_filter( 'intelligence_wiki_roots', array( self::class, 'limited_brain' ) );
+		remove_filter( 'intelligence_wiki_brains', array( self::class, 'limited_brain' ) );
 
 		foreach ( $this->post_ids as $post_id ) {
 			wp_delete_post( $post_id, true );
@@ -55,12 +58,483 @@ final class PrivateReadCapabilityTest extends TestCase {
 		remove_role( self::FILTERED_ROLE );
 		update_option( 'intelligence_wiki_visibility', $this->previous_visibility );
 		update_option( 'blog_public', $this->previous_blog_public );
+		Intelligence_Wiki_Post_Type::register_post_type();
 
 		parent::tearDown();
 	}
 
 	public static function filtered_capability(): string {
 		return 'site_knowledge_read';
+	}
+
+	/** Registers the test root both as a wiki root and as a brain. */
+	public static function limited_brain( array $definitions ): array {
+		$definitions['limitedroot'] = array(
+			'root'  => 'limitedroot',
+			'agent' => 'limitedroot-wiki',
+		);
+		return $definitions;
+	}
+
+	/**
+	 * A limited article opens for its readers, administrators, and author on
+	 * every read path, and looks nonexistent to everyone else.
+	 */
+	public function test_limited_article_opens_only_for_its_readers_on_every_read_path(): void {
+		add_filter( 'intelligence_wiki_roots', array( self::class, 'limited_brain' ) );
+		add_filter( 'intelligence_wiki_brains', array( self::class, 'limited_brain' ) );
+
+		$admin  = $this->create_user( 'administrator' );
+		$author = $this->create_user( self::SUBSCRIBER_ROLE );
+		$named  = $this->create_user( self::SUBSCRIBER_ROLE );
+		$member = $this->create_user( self::FILTERED_ROLE );
+		$reader = $this->create_user( self::SUBSCRIBER_ROLE );
+		$team   = $this->create_user( self::TEAM_ROLE );
+		$editor = $this->create_user( 'editor' );
+		$closed = $this->create_user( self::SUBSCRIBER_ROLE );
+		foreach ( array( $author, $named, $member, $reader ) as $user_id ) {
+			get_user_by( 'id', $user_id )->add_cap( Intelligence_Capabilities::READ_WIKI );
+		}
+		$readers = array(
+			'users' => array( $named, $closed ),
+			'roles' => array( self::FILTERED_ROLE ),
+		);
+
+		wp_set_current_user( $admin );
+		$root = $this->create_article( 'publish' );
+		wp_update_post(
+			array(
+				'ID'        => $root,
+				'post_name' => 'limitedroot',
+			)
+		);
+
+		// Unknown readers are refused by name and nothing is written.
+		$before  = (int) wp_count_posts( 'wiki' )->publish;
+		$article = array(
+			'title'   => 'Zanzibar',
+			'content' => 'Zanzibar body.',
+			'parent'  => 'limitedroot',
+			'status'  => 'publish',
+		);
+		$unknown = array(
+			'users' => array( $named, 99999999 ),
+			'roles' => array( 'no-such-role' ),
+		);
+		$refused = $this->run_ability( 'wiki-create', $article + array( 'readers' => $unknown ) );
+		self::assertFalse( $refused['success'] );
+		self::assertStringContainsString( '99999999', $refused['message'] );
+		self::assertStringContainsString( 'no-such-role', $refused['message'] );
+		$refused = $this->rest(
+			'POST',
+			'/wp/v2/wiki',
+			array(
+				'status'  => 'publish',
+				'readers' => $unknown,
+			)
+		);
+		self::assertSame( array( 400, 'intelligence_wiki_invalid_readers' ), array( $refused->get_status(), $refused->get_data()['code'] ) );
+		self::assertSame( $before, (int) wp_count_posts( 'wiki' )->publish );
+
+		$created = $this->run_ability( 'wiki-create', $article + array( 'readers' => $readers ) );
+		self::assertTrue( $created['success'], (string) wp_json_encode( $created ) );
+		self::assertSame( $readers, $created['article']['readers'] );
+		$limited          = (int) $created['article']['id'];
+		$this->post_ids[] = $limited;
+		wp_update_post(
+			array(
+				'ID'           => $limited,
+				'post_author'  => $author,
+				'post_name'    => 'quarterly-plan',
+				'post_content' => 'Zanzibar launched, body revised.',
+			)
+		);
+		update_post_meta( $limited, '_datamachine_source_url', 'https://example.com/launch' );
+		self::assertNotEmpty( wp_get_post_revisions( $limited ) );
+
+		$linker = $this->create_article( 'publish' );
+		wp_update_post(
+			array(
+				'ID'           => $linker,
+				'post_parent'  => $root,
+				'post_content' => 'See [[quarterly-plan|the plan]].',
+			)
+		);
+		$child = $this->create_article( 'publish' );
+		wp_update_post(
+			array(
+				'ID'          => $child,
+				'post_parent' => $limited,
+			)
+		);
+		$attachment       = (int) wp_insert_attachment(
+			array(
+				'post_title'     => 'Zanzibar map',
+				'post_mime_type' => 'image/png',
+				'post_status'    => 'inherit',
+			),
+			'zanzibar.png',
+			$limited
+		);
+		$this->post_ids[] = $attachment;
+		$comment          = (int) wp_insert_comment(
+			array(
+				'comment_post_ID'  => $limited,
+				'comment_content'  => 'Zanzibar comment',
+				'comment_approved' => 1,
+			)
+		);
+
+		$other = Intelligence_Wiki_Graph_Store::upsert_entity(
+			'limitedroot',
+			array(
+				'canonical_id' => 'open-thing',
+				'label'        => 'Open thing',
+				'page_id'      => $root,
+			)
+		);
+		$fact  = Intelligence_Wiki_Graph_Store::upsert_entity(
+			'limitedroot',
+			array(
+				'canonical_id' => 'zanzibar',
+				'label'        => 'Zanzibar',
+				'page_id'      => $limited,
+			)
+		);
+		self::assertTrue( $other['success'] && $fact['success'], (string) wp_json_encode( array( $other, $fact ) ) );
+		$relation = Intelligence_Wiki_Graph_Store::upsert_relation(
+			'limitedroot',
+			array(
+				'subject'     => 'open-thing',
+				'predicate'   => 'related_to',
+				'object'      => 'Zanzibar',
+				'object_kind' => 'literal',
+				'page_id'     => $limited,
+				'evidence'    => 'Zanzibar evidence',
+				'confidence'  => 0.9,
+			)
+		);
+		self::assertTrue( $relation['success'], (string) wp_json_encode( $relation ) );
+		$this->run_ability(
+			'wiki-timeline',
+			array(
+				'root'        => 'limitedroot',
+				'materialize' => true,
+			)
+		);
+		$restore_backlinks = $this->stub_backlinks( $limited );
+
+		try {
+			foreach ( array( 'private', 'public' ) as $visibility ) {
+				update_option( 'intelligence_wiki_visibility', $visibility );
+				Intelligence_Wiki_Post_Type::register_post_type();
+
+				foreach ( compact( 'admin', 'author', 'named', 'member' ) as $who => $user_id ) {
+					wp_set_current_user( $user_id );
+					foreach ( $this->limited_article_surfaces( $limited, $linker, $attachment, $comment, $visibility ) as $surface => $output ) {
+						self::assertStringContainsString( 'Zanzibar', $output, "{$visibility}: {$who} reads the article on {$surface}" );
+					}
+				}
+
+				$outsiders = compact( 'reader', 'team', 'editor' ) + ( 'public' === $visibility ? array( 'anonymous' => 0 ) : array() );
+				foreach ( $outsiders as $who => $user_id ) {
+					wp_set_current_user( $user_id );
+					foreach ( $this->limited_article_surfaces( $limited, $linker, $attachment, $comment, $visibility ) as $surface => $output ) {
+						self::assertStringNotContainsString( 'Zanzibar', $output, "{$visibility}: {$who} cannot read the article on {$surface}" );
+						self::assertStringNotContainsString( '"id":' . $limited, $output, "{$visibility}: {$who} does not learn the ID on {$surface}" );
+					}
+					$this->assert_looks_nonexistent( $limited, "{$visibility}: {$who}" );
+
+					// Totals leave the article out.
+					self::assertSame( 0, (int) $this->rest( 'GET', '/wp/v2/wiki', array( 'search' => 'Zanzibar' ) )->get_headers()['X-WP-Total'] );
+					self::assertSame( 0, $this->run_ability( 'wiki-search', array( 'query' => 'Zanzibar' ) )['count'] );
+					self::assertSame( $before + 2, (int) wp_count_posts( 'wiki' )->publish );
+					// A page below it stays readable without naming it.
+					$below = $this->rest( 'GET', '/wp/v2/wiki/' . $child );
+					self::assertSame( array( 200, 0 ), array( $below->get_status(), $below->get_data()['parent'] ) );
+					self::assertStringNotContainsString( 'quarterly-plan', (string) wp_json_encode( array( $below->get_data(), $this->run_ability( 'wiki-read', array( 'slug' => (string) $child ) ) ) ) );
+				}
+			}
+
+			// Being listed does not open a private wiki that is closed to the person.
+			update_option( 'intelligence_wiki_visibility', 'private' );
+			Intelligence_Wiki_Post_Type::register_post_type();
+			wp_set_current_user( $closed );
+			self::assertFalse( Intelligence_Wiki_Related_Access::can_read_wiki_post( $limited ) );
+			self::assertSame( 403, $this->rest( 'GET', '/wp/v2/wiki/' . $limited )->get_status() );
+			self::assertInstanceOf( WP_Error::class, $this->run_ability( 'wiki-read', array( 'slug' => (string) $limited ) ) );
+		} finally {
+			$restore_backlinks();
+		}
+
+		// Only people who may edit the article see the list.
+		wp_set_current_user( $named );
+		self::assertArrayNotHasKey( 'readers', $this->run_ability( 'wiki-read', array( 'slug' => (string) $limited ) )['article'] );
+		self::assertArrayNotHasKey( 'readers', $this->rest( 'GET', '/wp/v2/wiki/' . $limited )->get_data() );
+		wp_set_current_user( $admin );
+		self::assertSame( $readers, $this->run_ability( 'wiki-read', array( 'slug' => (string) $limited ) )['article']['readers'] );
+		self::assertSame( $readers, $this->rest( 'GET', '/wp/v2/wiki/' . $limited, array( 'context' => 'edit' ) )->get_data()['readers'] );
+		self::assertCount( 1, array_unique( array_column( $this->rest( 'GET', '/wp/v2/wiki/' . $limited . '/revisions' )->get_data(), 'parent' ) ) );
+
+		// An unlisted editor cannot widen it, nor can an administrator's bot acting for a person who cannot read it.
+		$open = array(
+			'users' => array(),
+			'roles' => array(),
+		);
+		$as   = array(
+			'editor' => $editor,
+			'bot'    => $admin,
+		);
+		foreach ( $as as $who => $user_id ) {
+			wp_set_current_user( $user_id );
+			if ( 'bot' === $who ) {
+				add_filter(
+					'intelligence_current_principal_metadata',
+					static fn(): array => array(
+						'type' => 'wp-user',
+						'id'   => (string) $editor,
+					)
+				);
+			}
+			$update = $this->run_ability(
+				'wiki-update',
+				array(
+					'slug'    => (string) $limited,
+					'readers' => $open,
+				)
+			);
+			self::assertFalse( $update['success'], "{$who} cannot update the article" );
+			self::assertSame( 404, $this->rest( 'POST', '/wp/v2/wiki/' . $limited, array( 'readers' => $open ) )->get_status(), "{$who} cannot update the article over REST" );
+			self::assertSame( $readers, Intelligence_Wiki_Public_Read_Policy::get_readers( $limited ) );
+		}
+		remove_all_filters( 'intelligence_current_principal_metadata' );
+
+		// A removed role or user loses access on the next read.
+		wp_set_current_user( $member );
+		self::assertTrue( $this->run_ability( 'wiki-read', array( 'slug' => (string) $limited ) )['success'] );
+		get_user_by( 'id', $member )->set_role( self::SUBSCRIBER_ROLE );
+		get_user_by( 'id', $member )->add_cap( Intelligence_Capabilities::READ_WIKI );
+		wp_set_current_user( 0 );
+		wp_set_current_user( $member );
+		self::assertFalse( $this->run_ability( 'wiki-read', array( 'slug' => (string) $limited ) )['success'] );
+
+		wp_set_current_user( $admin );
+		self::assertSame( 200, $this->rest( 'POST', '/wp/v2/wiki/' . $limited, array( 'readers' => array( 'roles' => array( self::TEAM_ROLE ) ) ) )->get_status() );
+		wp_set_current_user( $named );
+		self::assertFalse( $this->run_ability( 'wiki-read', array( 'slug' => (string) $limited ) )['success'] );
+
+		// Emptying the list returns the article to everyone who may read the wiki.
+		wp_set_current_user( $admin );
+		self::assertTrue(
+			$this->run_ability(
+				'wiki-update',
+				array(
+					'slug'    => (string) $limited,
+					'readers' => $open,
+				)
+			)['success']
+		);
+		wp_set_current_user( $reader );
+		self::assertTrue( $this->run_ability( 'wiki-read', array( 'slug' => (string) $limited ) )['success'] );
+	}
+
+	/** @return array<string,string> What the current user receives on each read path. */
+	private function limited_article_surfaces( int $limited, int $linker, int $attachment, int $comment, string $visibility ): array {
+		$root = array( 'root' => 'limitedroot' );
+		$json = static fn( $value ): string => (string) wp_json_encode( $value );
+		$out  = array(
+			'read'             => $json( $this->run_ability( 'wiki-read', array( 'slug' => 'limitedroot/quarterly-plan' ) ) ),
+			'search'           => $json( $this->run_ability( 'wiki-search', array( 'query' => 'Zanzibar' ) )['results'] ),
+			'list'             => $json( $this->run_ability( 'wiki-list', array( 'limit' => 100 ) ) ),
+			'tree'             => $json( $this->run_ability( 'wiki-tree', array() ) ),
+			'timeline'         => $json( $this->run_ability( 'wiki-timeline', $root + array( 'group' => 'day' ) ) ),
+			'chronology'       => $json(
+				$this->run_ability(
+					'wiki-chronology',
+					array(
+						'mode'   => 'updated',
+						'parent' => 'limitedroot',
+					)
+				)
+			),
+			'brain retrieve'   => $json( $this->run_ability( 'wiki-brain-retrieve', $root + array( 'query' => 'body revised' ) ) ),
+			'recent signals'   => $json( $this->run_ability( 'wiki-brain-recent-signals', $root + array( 'since' => gmdate( 'Y-m-d', time() - DAY_IN_SECONDS ) ) ) ),
+			'graph entities'   => $json( $this->run_ability( 'wiki-graph-search-entities', $root + array( 'query' => 'zan' ) ) ),
+			'graph relations'  => $json( $this->run_ability( 'wiki-graph-related-entities', $root + array( 'entity' => 'open-thing' ) ) ),
+			'visual graph'     => $json( Intelligence_Wiki_Graph_Store::visual_graph( 'limitedroot' ) ),
+			'REST item'        => $json( $this->rest( 'GET', '/wp/v2/wiki/' . $limited )->get_data() ),
+			'REST collection'  => $json( $this->rest( 'GET', '/wp/v2/wiki', array( 'per_page' => 100 ) )->get_data() ),
+			'REST media'       => $json( $this->rest( 'GET', '/wp/v2/media/' . $attachment )->get_data() ),
+			'REST comment'     => $json( $this->rest( 'GET', '/wp/v2/comments/' . $comment )->get_data() ),
+			'REST comments'    => $json( $this->rest( 'GET', '/wp/v2/comments', array( 'post' => $limited ) )->get_data() ),
+			'export'           => implode( "\n", intelligence_collect_wiki_export_files_for_root( 'limitedroot' ) ),
+			'federated search' => $json( Intelligence_Search_Local::wiki( 'Zanzibar' ) ),
+			'front-end page'   => $this->visit(
+				add_query_arg(
+					array(
+						'p'         => $limited,
+						'post_type' => 'wiki',
+					),
+					home_url( '/' )
+				)
+			),
+			'feed'             => $this->visit(
+				add_query_arg(
+					array(
+						'post_type' => 'wiki',
+						'feed'      => 'rss2',
+					),
+					home_url( '/' )
+				)
+			),
+			'suppressed query' => $json(
+				wp_list_pluck(
+					get_posts(
+						array(
+							'post_type'   => 'wiki',
+							'numberposts' => -1,
+						)
+					),
+					'post_title'
+				)
+			),
+			'template tree'    => Intelligence_Wiki_Template::render_tree( array( 'mode' => 'full' ) ),
+		);
+
+		$this->visit(
+			add_query_arg(
+				array(
+					'p'         => $linker,
+					'post_type' => 'wiki',
+				),
+				home_url( '/' )
+			)
+		);
+		$GLOBALS['post']  = get_post( $linker ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Blocks render for the current post.
+		$out['backlinks'] = Intelligence_Wiki_Template::render_backlinks();
+		$this->visit(
+			add_query_arg(
+				array(
+					'p'         => (int) get_post( $linker )->post_parent,
+					'post_type' => 'wiki',
+				),
+				home_url( '/' )
+			)
+		);
+		$GLOBALS['post'] = get_post( get_post( $linker )->post_parent ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Blocks render for the current post.
+		$out['children'] = Intelligence_Wiki_Template::render_children();
+		if ( 'public' === $visibility ) {
+			$embed          = get_oembed_response_data( $limited, 600 );
+			$out['embed']   = $embed ? $json( $embed['title'] ) : '';
+			$sitemap        = wp_sitemaps_get_server()->registry->get_provider( 'posts' )->get_url_list( 1, 'wiki' );
+			$out['sitemap'] = in_array( get_permalink( $limited ), array_column( $sitemap, 'loc' ), true ) ? 'Zanzibar' : '';
+		}
+
+		return $out;
+	}
+
+	/** Refusals must match the answers for an article that was never written. */
+	private function assert_looks_nonexistent( int $limited, string $profile ): void {
+		$missing = 88888888;
+		$answers = function ( int $id, string $slug ) use ( $limited, $missing ): array {
+			$out = array(
+				$this->run_ability( 'wiki-read', array( 'slug' => (string) $id ) ),
+				$this->run_ability( 'wiki-read', array( 'slug' => 'limitedroot/' . $slug ) ),
+				$this->run_ability( 'wiki-chronology', array( 'parent' => (string) $id ) ),
+			);
+			if ( current_user_can( 'edit_pages' ) ) {
+				$out[] = $this->run_ability(
+					'wiki-update',
+					array(
+						'slug'  => (string) $id,
+						'title' => 'x',
+					)
+				);
+				$out[] = $this->run_ability(
+					'wiki-create',
+					array(
+						'title'   => 'x',
+						'content' => 'x',
+						'parent'  => (string) $id,
+					)
+				);
+			}
+			$requests = array(
+				array( 'GET', "/wp/v2/wiki/{$id}", array() ),
+				array( 'GET', "/wp/v2/wiki/{$id}", array( 'context' => 'edit' ) ),
+				array( 'GET', "/wp/v2/wiki/{$id}/revisions", array() ),
+				array( 'GET', "/wp/v2/wiki/{$id}/autosaves", array() ),
+				array( 'POST', "/wp/v2/wiki/{$id}", array() ),
+				array( 'DELETE', "/wp/v2/wiki/{$id}", array() ),
+				array( 'GET', '/wp/v2/comments', array( 'post' => $id ) ),
+				array( 'GET', '/wp/v2/wiki-tags', array( 'post' => $id ) ),
+				array( 'GET', "/intelligence/v1/wiki/{$id}", array() ),
+				array( 'POST', "/intelligence/v1/wiki/{$id}", array( 'title' => 'x' ) ),
+				array( 'DELETE', "/intelligence/v1/wiki/{$id}", array() ),
+			);
+			foreach ( $requests as $request ) {
+				$response = $this->rest( ...$request );
+				$out[]    = array( $response->get_status(), $response->get_data() );
+			}
+			foreach ( array(
+				array( 'p' => $id ),
+				array( 'wiki' => 'limitedroot/' . $slug ),
+				array(
+					'p'     => $id,
+					'embed' => 1,
+				),
+			) as $vars ) {
+				$out[] = $this->visit( add_query_arg( $vars + array( 'post_type' => 'wiki' ), home_url( '/' ) ) );
+				$out[] = array( is_404(), is_singular(), get_queried_object_id() );
+			}
+			return json_decode( str_replace( array( (string) $limited, 'quarterly-plan' ), array( (string) $missing, 'never-written' ), (string) wp_json_encode( $out ) ), true );
+		};
+
+		self::assertSame( $answers( $missing, 'never-written' ), $answers( $limited, 'quarterly-plan' ), "{$profile} gets the not-found answers" );
+	}
+
+	/** Run a front-end request and return the titles it delivers. */
+	private function visit( string $url ): string {
+		$GLOBALS['wp_the_query'] = new WP_Query(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Front-end request.
+		$GLOBALS['wp_query']     = $GLOBALS['wp_the_query']; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Front-end request.
+		wp_parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $vars );
+		$GLOBALS['wp_the_query']->query( $vars );
+		$GLOBALS['wp']->handle_404();
+		Intelligence_Wiki_Private_Access::handle_request();
+		return implode( "\n", wp_list_pluck( $GLOBALS['wp_query']->posts, 'post_title' ) );
+	}
+
+	/** Answer Data Machine's backlink lookup with the limited article. */
+	private function stub_backlinks( int $source_id ): callable {
+		$property  = new ReflectionProperty( WP_Abilities_Registry::class, 'registered_abilities' );
+		$registry  = WP_Abilities_Registry::get_instance();
+		$original  = $property->getValue( $registry );
+		$backlinks = array(
+			array(
+				'source_id'  => $source_id,
+				'title'      => 'Zanzibar',
+				'permalink'  => home_url( '/' ),
+				'link_count' => 1,
+			),
+		);
+		$stub      = new WP_Ability(
+			'datamachine/get-backlinks',
+			array(
+				'label'               => 'Backlinks',
+				'description'         => 'Backlinks.',
+				'category'            => 'intelligence-wiki',
+				'input_schema'        => array( 'type' => 'object' ),
+				'output_schema'       => array( 'type' => 'object' ),
+				'execute_callback'    => static fn(): array => array(
+					'success'   => true,
+					'backlinks' => $backlinks,
+				),
+				'permission_callback' => '__return_true',
+			)
+		);
+		$property->setValue( $registry, array_merge( $original, array( 'datamachine/get-backlinks' => $stub ) ) );
+
+		return static fn() => $property->setValue( $registry, $original );
 	}
 
 	public function test_private_read_matrix(): void {
@@ -187,8 +661,11 @@ final class PrivateReadCapabilityTest extends TestCase {
 		return wp_get_ability( 'intelligence/' . $name )->execute( $input );
 	}
 
-	private function rest( string $method, string $route ): WP_REST_Response {
+	private function rest( string $method, string $route, array $params = array() ): WP_REST_Response {
 		$request = new WP_REST_Request( $method, $route );
+		foreach ( $params as $key => $value ) {
+			$request->set_param( $key, $value );
+		}
 		if ( 'POST' === $method ) {
 			$request->set_param( 'title', 'Changed' );
 		}

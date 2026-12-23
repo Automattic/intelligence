@@ -21,27 +21,52 @@ class Intelligence_Wiki_Post_Path_Resolver {
 		$identifier = trim( $identifier );
 		if ( is_numeric( $identifier ) ) {
 			$post = get_post( (int) $identifier );
-			return $post instanceof \WP_Post && 'wiki' === $post->post_type
+			return $post instanceof \WP_Post && 'wiki' === $post->post_type && ! self::is_withheld( (int) $post->ID )
 				? (int) $post->ID
-				: new \WP_Error( 'not_found', sprintf( 'No wiki with ID %s.', $identifier ) );
+				: self::not_found( $identifier );
 		}
 
 		$parts  = array_values( array_filter( array_map( 'trim', explode( '/', $identifier ) ) ) );
 		$parent = 0;
 		foreach ( $parts as $slug ) {
 			$found = self::find( $slug, $parent );
-			if ( 0 === $found ) {
-				return new \WP_Error(
-					'not_found',
-					count( $parts ) > 1
-						? sprintf( "wiki not found at path: %s (failed at '%s').", $identifier, $slug )
-						: sprintf( 'wiki not found: %s', $identifier )
-				);
+			if ( 0 === $found || self::is_withheld( $found ) ) {
+				return self::not_found( $identifier, $slug );
 			}
 			$parent = $found;
 		}
 
-		return 0 === $parent ? new \WP_Error( 'not_found', 'wiki not found: ' . $identifier ) : $parent;
+		return 0 === $parent ? self::not_found( $identifier ) : $parent;
+	}
+
+	/**
+	 * Error for a missing article, also used for one its reader list withholds.
+	 *
+	 * @param string $identifier Requested slug, path, or numeric ID.
+	 * @param string $failed_at  Path segment that did not resolve. Default the last one.
+	 */
+	public static function not_found( string $identifier, string $failed_at = '' ): \WP_Error {
+		$identifier = trim( $identifier );
+		if ( is_numeric( $identifier ) ) {
+			return new \WP_Error( 'not_found', sprintf( 'No wiki with ID %s.', $identifier ) );
+		}
+
+		$parts = array_values( array_filter( array_map( 'trim', explode( '/', $identifier ) ) ) );
+		return new \WP_Error(
+			'not_found',
+			count( $parts ) > 1
+				? sprintf( "wiki not found at path: %s (failed at '%s').", $identifier, '' !== $failed_at ? $failed_at : end( $parts ) )
+				: sprintf( 'wiki not found: %s', $identifier )
+		);
+	}
+
+	/**
+	 * Whether an article's reader list hides it from the current principal.
+	 *
+	 * @param int $post_id Wiki post ID.
+	 */
+	public static function is_withheld( int $post_id ): bool {
+		return class_exists( 'Intelligence_Wiki_Public_Read_Policy' ) && Intelligence_Wiki_Public_Read_Policy::withholds_article( $post_id );
 	}
 
 	/**

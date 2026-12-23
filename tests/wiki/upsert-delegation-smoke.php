@@ -199,6 +199,7 @@ $intel_root = dirname( __DIR__, 2 );
 // methods the upsert path actually exercises.
 if ( ! class_exists( 'Intelligence_Wiki_Helpers' ) ) {
 	class Intelligence_Wiki_Helpers {
+		public static function is_withheld( int $post_id ): bool { return false; }
 		public const META_AUTO_STUB = '_intelligence_wiki_auto_stub';
 
 		public static function normalize_terms( $raw, bool $assign = false, bool $create = false ) { return array(); }

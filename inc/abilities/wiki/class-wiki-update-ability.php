@@ -59,6 +59,7 @@ class Intelligence_Wiki_Update_Ability extends Intelligence_Wiki_Ability_Base {
 						'type'        => 'boolean',
 						'description' => 'When true, stage a preview via agents/resolve-pending-action instead of applying immediately.',
 					),
+					'readers' => Intelligence_Wiki_Public_Read_Policy::readers_schema(),
 				),
 			),
 			'output_schema' => array(
@@ -107,6 +108,7 @@ class Intelligence_Wiki_Update_Ability extends Intelligence_Wiki_Ability_Base {
 						'type'        => 'boolean',
 						'description' => 'Stage for approval instead of applying.',
 					),
+					'readers' => Intelligence_Wiki_Public_Read_Policy::readers_schema(),
 				),
 				'required'    => array( 'slug' ),
 			),
@@ -178,6 +180,14 @@ class Intelligence_Wiki_Update_Ability extends Intelligence_Wiki_Ability_Base {
 			$post_data['post_status'] = $status;
 		}
 
+		if ( array_key_exists( 'readers', $input ) ) {
+			$readers = Intelligence_Wiki_Public_Read_Policy::readers_meta_input( $input['readers'] );
+			if ( is_wp_error( $readers ) ) {
+				return Intelligence_Wiki_Mutation_Outcome::from_update_result( $readers );
+			}
+			$post_data['meta_input'] = $readers;
+		}
+
 		// Resolve parent. Slug parents (single-segment OR slash-path)
 		// auto-create missing intermediate nodes as empty stubs. Only
 		// numeric IDs keep fail-fast semantics — IDs name a specific
@@ -215,7 +225,7 @@ class Intelligence_Wiki_Update_Ability extends Intelligence_Wiki_Ability_Base {
 				array(
 					'post_id'             => $post_id,
 					'kind'                => 'wiki_update',
-					'summary'             => sprintf( 'Update wiki article: %s', $post->post_title ),
+					'summary'             => sprintf( 'Update wiki article: %s', $post->post_title ) . ( isset( $post_data['meta_input'] ) ? ' (changes who may read it)' : '' ),
 					'diff_type'           => 'edit',
 					'original_content'    => $original_md,
 					'replacement_content' => $new_md,

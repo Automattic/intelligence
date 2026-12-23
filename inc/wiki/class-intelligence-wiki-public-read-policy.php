@@ -29,6 +29,12 @@ class Intelligence_Wiki_Public_Read_Policy {
 	public const VISIBILITY_PRIVATE = 'private';
 
 	/**
+	 * Post meta holding the users and roles an article is limited to, as
+	 * `array( 'users' => int[], 'roles' => string[] )`.
+	 */
+	public const META_READERS = '_intelligence_wiki_readers';
+
+	/**
 	 * Default graph node limit for principals that cannot see omitted results.
 	 */
 	public const PUBLIC_GRAPH_DEFAULT_LIMIT = 200;
@@ -104,7 +110,227 @@ class Intelligence_Wiki_Public_Read_Policy {
 	}
 
 	/**
-	 * Whether the current principal may read one wiki post's source material.
+	 * Users and roles an article is limited to. Both empty means no limit.
+	 *
+	 * @param int $post_id Wiki post ID.
+	 * @return array{users:int[],roles:string[]}|null Null when the article is not limited.
+	 */
+	public static function get_readers( int $post_id ): ?array {
+		$stored = $post_id > 0 && function_exists( 'get_post_meta' ) ? get_post_meta( $post_id, self::META_READERS, true ) : '';
+		if ( '' === $stored || false === $stored || null === $stored ) {
+			return null;
+		}
+
+		$stored  = is_array( $stored ) ? $stored : array( 'users' => array( 0 ) ); // Unreadable data keeps the article limited.
+		$readers = array(
+			'users' => array_values( array_map( 'intval', (array) ( $stored['users'] ?? array() ) ) ),
+			'roles' => array_values( array_map( 'strval', (array) ( $stored['roles'] ?? array() ) ) ),
+		);
+
+		return empty( $readers['users'] ) && empty( $readers['roles'] ) ? null : $readers;
+	}
+
+	/**
+	 * Whether an article's reader list lets a user read it.
+	 *
+	 * The list only narrows access: callers still apply the wiki, status, and
+	 * source decisions. Administrators and the article's author always pass.
+	 * Never cached, so a removed user or role loses access on the next read.
+	 *
+	 * @param int      $post_id Wiki post ID.
+	 * @param int|null $user_id User to check, or null for the current principal.
+	 */
+	public static function can_read_limited_article( int $post_id, ?int $user_id = null ): bool {
+		$readers = self::get_readers( $post_id );
+		if ( null === $readers ) {
+			return true;
+		}
+
+		$user_ids = null === $user_id ? self::principal_user_ids() : array_filter( array( $user_id ) );
+		foreach ( $user_ids as $id ) {
+			$user = get_userdata( $id );
+			if ( ! $user
+				|| ! ( in_array( $id, $readers['users'], true )
+					|| array_intersect( $readers['roles'], (array) $user->roles )
+					|| (int) get_post_field( 'post_author', $post_id ) === $id
+					|| user_can( $user, 'manage_options' ) ) ) {
+				return false;
+			}
+		}
+		if ( empty( $user_ids ) ) {
+			return false;
+		}
+
+		// Anything rendered from here on may carry the article, so shared page caches must not keep it.
+		if ( null === $user_id && class_exists( 'Intelligence_Wiki_Private_Access' ) ) {
+			Intelligence_Wiki_Private_Access::mark_response_uncacheable();
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether an article must look nonexistent because of its reader list.
+	 *
+	 * Unlike can_read_limited_article(), this stands down for system work with
+	 * nobody to check (CLI, cron, queue runs), so maintenance can find it.
+	 *
+	 * @param int $post_id Wiki post ID.
+	 */
+	public static function withholds_article( int $post_id ): bool {
+		if ( self::can_read_limited_article( $post_id ) || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+			return false;
+		}
+
+		return ! empty( self::principal_user_ids() )
+			|| ! class_exists( 'Intelligence_Wiki_Private_Access' )
+			|| ! Intelligence_Wiki_Private_Access::is_trusted_context();
+	}
+
+	/**
+	 * Users the current request acts as: the current user, the runtime principal
+	 * an integration reports, and the person a Data Machine agent acts for. Each
+	 * of them must be allowed to read.
+	 *
+	 * @return int[]
+	 */
+	public static function principal_user_ids(): array {
+		$ids = array( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
+		if ( class_exists( '\DataMachine\Abilities\PermissionHelper' ) ) {
+			$ids[] = \DataMachine\Abilities\PermissionHelper::acting_user_id();
+		}
+
+		$principal = class_exists( 'Intelligence_Access_Provenance' ) ? Intelligence_Access_Provenance::current_principal() : array();
+		if ( in_array( $principal['type'] ?? '', array( 'user', 'wp-user', 'wp_user' ), true ) && ctype_digit( (string) ( $principal['id'] ?? '' ) ) ) {
+			$ids[] = (int) $principal['id'];
+		}
+
+		return array_values( array_unique( array_filter( $ids ) ) );
+	}
+
+	/**
+	 * Validate a submitted reader list.
+	 *
+	 * @param mixed $raw `users` (IDs) and `roles` (slugs). Both empty removes the limit.
+	 * @return array{users:int[],roles:string[]}|\WP_Error
+	 */
+	public static function normalize_readers( $raw ) {
+		$raw = is_object( $raw ) ? get_object_vars( $raw ) : $raw;
+		if ( ! is_array( $raw ) || array_diff( array_keys( $raw ), array( 'users', 'roles' ) ) || ! is_array( $raw['users'] ?? array() ) || ! is_array( $raw['roles'] ?? array() ) ) {
+			return self::invalid_readers_error( 'Readers must be an object with `users` (a list of user IDs) and `roles` (a list of role slugs).' );
+		}
+
+		$readers = array(
+			'users' => array(),
+			'roles' => array(),
+		);
+		$unknown = array(
+			'users' => array(),
+			'roles' => array(),
+		);
+		foreach ( $raw['users'] ?? array() as $user ) {
+			$known = ( is_int( $user ) || ( is_string( $user ) && ctype_digit( $user ) ) ) && get_userdata( (int) $user );
+			if ( $known ) {
+				$readers['users'][] = (int) $user;
+			} else {
+				$unknown['users'][] = is_scalar( $user ) ? (string) $user : gettype( $user );
+			}
+		}
+		foreach ( $raw['roles'] ?? array() as $role ) {
+			if ( is_string( $role ) && wp_roles()->is_role( $role ) ) {
+				$readers['roles'][] = $role;
+			} else {
+				$unknown['roles'][] = is_scalar( $role ) ? (string) $role : gettype( $role );
+			}
+		}
+
+		$messages = array();
+		if ( ! empty( $unknown['users'] ) ) {
+			$messages[] = 'Unknown reader user IDs: ' . implode( ', ', $unknown['users'] ) . '.';
+		}
+		if ( ! empty( $unknown['roles'] ) ) {
+			$messages[] = 'Unknown reader roles: ' . implode( ', ', $unknown['roles'] ) . '.';
+		}
+		if ( ! empty( $messages ) ) {
+			return self::invalid_readers_error( implode( ' ', $messages ) );
+		}
+
+		return array(
+			'users' => array_values( array_unique( $readers['users'] ) ),
+			'roles' => array_values( array_unique( $readers['roles'] ) ),
+		);
+	}
+
+	/**
+	 * `meta_input` storing a submitted reader list with the post write.
+	 *
+	 * @param mixed $raw Submitted list; null removes the limit.
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	public static function readers_meta_input( $raw ) {
+		$readers = self::normalize_readers( $raw ?? array() );
+		if ( is_wp_error( $readers ) ) {
+			return $readers;
+		}
+
+		return array( self::META_READERS => array_filter( $readers ) ? $readers : '' );
+	}
+
+	/**
+	 * Rejection for a reader list that cannot be stored.
+	 *
+	 * @param string $message Reason.
+	 */
+	private static function invalid_readers_error( string $message ): \WP_Error {
+		return new \WP_Error(
+			'intelligence_wiki_invalid_readers',
+			$message,
+			array(
+				'status'     => 400,
+				'outcome'    => 'rejected',
+				'retry_safe' => true,
+			)
+		);
+	}
+
+	/**
+	 * JSON schema of the reader list, shared by the abilities and core REST.
+	 */
+	public static function readers_schema(): array {
+		return array(
+			'type'                 => 'object',
+			'additionalProperties' => false,
+			'description'          => 'Limit who may read the article: a listed user or a member of a listed role, if they may read the wiki at all. Administrators and the author always can. Replaces the stored list; empty lists remove the limit.',
+			'properties'           => array(
+				'users' => array(
+					'type'        => 'array',
+					'items'       => array( 'type' => 'integer' ),
+					'description' => 'User IDs.',
+				),
+				'roles' => array(
+					'type'        => 'array',
+					'items'       => array( 'type' => 'string' ),
+					'description' => 'Role slugs.',
+				),
+			),
+		);
+	}
+
+	/**
+	 * The reader list, for principals who may edit the article.
+	 *
+	 * @param int $post_id Wiki post ID.
+	 * @return array{users:int[],roles:string[]}|null Null when there is no limit or it may not be shown.
+	 */
+	public static function visible_readers( int $post_id ): ?array {
+		$readers = self::get_readers( $post_id );
+
+		return null !== $readers && current_user_can( 'edit_post', $post_id ) ? $readers : null;
+	}
+
+	/**
+	 * Whether the current principal may read one wiki post: its reader list,
+	 * then its source material.
 	 *
 	 * Public corpus reads remain allowed for ordinary published pages, but source
 	 * provenance is enforced through WordPress-native principal/capability checks
@@ -114,6 +340,10 @@ class Intelligence_Wiki_Public_Read_Policy {
 	 * @return bool
 	 */
 	public static function can_read_wiki_post_sources( int $post_id ): bool {
+		if ( ! self::can_read_limited_article( $post_id ) ) {
+			return false;
+		}
+
 		if ( $post_id <= 0 || ! class_exists( 'Intelligence_Wiki_Provenance' ) ) {
 			return true;
 		}
@@ -718,7 +948,7 @@ class Intelligence_Wiki_Public_Read_Policy {
 	 * page references (titles, slugs, IDs, URLs): principals that cannot read
 	 * non-public statuses only receive published posts that are not
 	 * password-protected (unless their password cookie unlocks the post), and
-	 * every principal is held to the per-item source-provenance decision. Pass
+	 * every principal is held to the reader list and source-provenance decision. Pass
 	 * the status (and the post or row, when loaded) to avoid reloading it.
 	 *
 	 * @param int                $post_id Wiki post ID.

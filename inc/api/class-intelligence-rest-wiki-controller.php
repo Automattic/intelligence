@@ -1286,9 +1286,13 @@ class Intelligence_Rest_Wiki_Controller {
 	 * Format a wiki post for list responses (no content body).
 	 */
 	private static function format_article_list_item( WP_Post $post ): array {
+		$parent_id    = (int) $post->post_parent;
 		$parent_title = '';
-		if ( $post->post_parent ) {
-			$parent = get_post( $post->post_parent );
+		if ( $parent_id && Intelligence_Wiki_Helpers::is_withheld( $parent_id ) ) {
+			$parent_id = 0;
+		}
+		if ( $parent_id ) {
+			$parent = get_post( $parent_id );
 			if ( $parent instanceof WP_Post ) {
 				$parent_title = $parent->post_title;
 			}
@@ -1298,9 +1302,9 @@ class Intelligence_Rest_Wiki_Controller {
 			'id'           => $post->ID,
 			'title'        => $post->post_title,
 			'slug'         => $post->post_name,
-			'parent_id'    => $post->post_parent,
+			'parent_id'    => $parent_id,
 			'parent_title' => $parent_title,
-			'path'         => self::build_path( $post ),
+			'path'         => Intelligence_Wiki_Helpers::build_path( $post ),
 			'terms'        => Intelligence_Wiki_Helpers::article_terms( $post->ID ),
 			'modified'     => $post->post_modified,
 			'excerpt'      => wp_trim_words( $post->post_content, 30, '...' ),
@@ -1311,25 +1315,6 @@ class Intelligence_Rest_Wiki_Controller {
 		}
 
 		return $item;
-	}
-
-	/**
-	 * Build the full slug path for a wiki article.
-	 */
-	private static function build_path( WP_Post $post ): string {
-		$parts   = array( $post->post_name );
-		$current = $post;
-
-		while ( $current->post_parent ) {
-			$parent = get_post( $current->post_parent );
-			if ( ! $parent instanceof WP_Post ) {
-				break;
-			}
-			$current = $parent;
-			array_unshift( $parts, $current->post_name );
-		}
-
-		return implode( '/', $parts );
 	}
 
 	// -- Argument schemas ----------------------------------------------------
