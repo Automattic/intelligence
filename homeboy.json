@@ -24,7 +24,7 @@
             "type": "github",
             "repo": "Automattic/agents-api",
             "plugin_slug": "agents-api",
-            "revision": "98f12970c4812c39daf4e0d6becbcdd07996c565"
+            "revision": "bd52b8a1b8cb2fe1678138e162e223f3a4bdd535"
           }
         ],
         "wordpress_runtime_php_version": "8.3"

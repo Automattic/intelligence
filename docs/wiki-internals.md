@@ -123,4 +123,4 @@ Metadata is stored with the relation's provenance and returned as top-level fiel
 
 - Frontmatter and link-graph integrations hook filters and do nothing when the other plugin is absent.
 - Maintenance and graph extraction are root-scoped; there is no whole-wiki auto-maintainer.
-- Destructive structural changes are staged as Data Machine pending actions and use system-task undo where available.
+- Destructive structural changes are staged as pending actions, which Agents API stores and applies once accepted, and use system-task undo where available.

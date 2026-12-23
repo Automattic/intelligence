@@ -9,6 +9,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once dirname( __DIR__ ) . '/class-intelligence-pending-actions.php';
+
 /**
  * Splits graph candidates into automatic writes, staged exceptions, and hard rejections.
  */
@@ -17,20 +19,20 @@ class Intelligence_Wiki_Graph_Write_Policy {
 	public const PENDING_ACTION_KIND = 'wiki_graph_exception';
 
 	/**
-	 * Register the PendingAction resolver for staged graph exceptions.
+	 * Register the handlers for staged graph exceptions and entity reviews.
 	 *
 	 * @param array $handlers Current handler map.
 	 * @return array
 	 */
 	public static function register_pending_action_handler( array $handlers ): array {
-		if ( isset( $handlers[ self::PENDING_ACTION_KIND ] ) ) {
-			return $handlers;
+		if ( ! isset( $handlers[ self::PENDING_ACTION_KIND ] ) ) {
+			$handlers[ self::PENDING_ACTION_KIND ] = Intelligence_Pending_Actions::handler( array( self::class, 'apply_pending_action' ), array( self::class, 'may_decide_pending_action' ) );
 		}
 
-		$handlers[ self::PENDING_ACTION_KIND ] = array(
-			'apply'       => array( self::class, 'apply_pending_action' ),
-			'can_resolve' => array( self::class, 'can_resolve_pending_action' ),
-		);
+		// Entity reviews flag a signal for a person. There is nothing to apply, so they can only be dismissed.
+		if ( ! isset( $handlers[ Intelligence_Wiki_Graph_Canonicalizer::PENDING_ACTION_KIND ] ) ) {
+			$handlers[ Intelligence_Wiki_Graph_Canonicalizer::PENDING_ACTION_KIND ] = Intelligence_Pending_Actions::handler( null );
+		}
 
 		return $handlers;
 	}
@@ -57,46 +59,14 @@ class Intelligence_Wiki_Graph_Write_Policy {
 	}
 
 	/**
-	 * Permission gate for resolving staged graph exceptions.
+	 * Whether the current user may decide a staged graph exception: someone who
+	 * can edit its page, or manage the site when it has no page.
 	 *
-	 * @param array  $payload Stored PendingAction payload.
-	 * @param string $decision accepted|rejected.
-	 * @param int    $user_id Resolving user ID.
-	 * @param array  $context Resolver context from Data Machine.
-	 * @return bool|\WP_Error
+	 * @param \AgentsAPI\AI\Approvals\WP_Agent_Pending_Action $action Staged exception.
 	 */
-	public static function can_resolve_pending_action( array $payload, string $decision, int $user_id, array $context = array() ) {
-		unset( $decision );
-
-		if ( 0 === $user_id && self::is_system_graph_maintenance_resolver( (string) ( $context['resolver'] ?? '' ) ) ) {
-			return true;
-		}
-
-		$context = isset( $payload['context'] ) && is_array( $payload['context'] ) ? $payload['context'] : array();
-		$page_id = (int) ( $context['page_id'] ?? 0 );
-		if ( $page_id > 0 ) {
-			if ( $user_id > 0 ? user_can( $user_id, 'edit_post', $page_id ) : current_user_can( 'edit_post', $page_id ) ) {
-				return true;
-			}
-		} elseif ( $user_id > 0 ? user_can( $user_id, 'manage_options' ) : current_user_can( 'manage_options' ) ) {
-			return true;
-		}
-
-		return new \WP_Error(
-			'intelligence_forbidden',
-			__( 'You do not have permission to resolve this wiki graph action.', 'intelligence' )
-		);
-	}
-
-	private static function is_system_graph_maintenance_resolver( string $resolver ): bool {
-		return in_array(
-			$resolver,
-			array(
-				'system:wiki-graph-maintain',
-				'system:wiki-graph-maintain-ai-review',
-			),
-			true
-		);
+	public static function may_decide_pending_action( \AgentsAPI\AI\Approvals\WP_Agent_Pending_Action $action ): bool {
+		$page_id = (int) ( Intelligence_Pending_Actions::context( $action )['page_id'] ?? 0 );
+		return $page_id > 0 ? current_user_can( 'edit_post', $page_id ) : current_user_can( 'manage_options' );
 	}
 
 	/**
@@ -478,8 +448,7 @@ class Intelligence_Wiki_Graph_Write_Policy {
 	 * @return array
 	 */
 	private static function stage_exception( string $root, array $exception, array $graph_config ): array {
-		if ( ! class_exists( '\DataMachine\Engine\AI\Actions\PendingActionHelper' )
-			|| ! class_exists( '\DataMachine\Engine\AI\Actions\PendingActionStore' ) ) {
+		if ( ! class_exists( '\DataMachine\Engine\AI\Actions\PendingActionHelper' ) ) {
 			return array(
 				'success' => false,
 				'message' => Intelligence_Runtime_Capabilities::data_machine_required_message( 'Wiki graph review staging' ),
@@ -508,7 +477,7 @@ class Intelligence_Wiki_Graph_Write_Policy {
 			);
 		}
 
-		$action_id = \DataMachine\Engine\AI\Actions\PendingActionStore::generate_id();
+		$action_id = Intelligence_Pending_Actions::generate_id();
 		$envelope  = \DataMachine\Engine\AI\Actions\PendingActionHelper::stage(
 			array(
 				'action_id'    => $action_id,
@@ -552,28 +521,14 @@ class Intelligence_Wiki_Graph_Write_Policy {
 	 * @return array<string,mixed>|null
 	 */
 	private static function find_existing_pending_exception( string $root, array $relation ): ?array {
-		// @phpstan-ignore function.alreadyNarrowedType (Older Data Machine versions may not expose this method.)
-		if ( ! method_exists( '\DataMachine\Engine\AI\Actions\PendingActionStore', 'list' ) ) {
-			return null;
-		}
-
 		$relation_key = Intelligence_Wiki_Graph_Store::relation_key_for( $root, $relation );
 		if ( '' === $relation_key ) {
 			return null;
 		}
 
-		// @phpstan-ignore-next-line Runtime Data Machine exposes PendingActionStore::list(); older CI dependency stubs may not.
-		$rows = \DataMachine\Engine\AI\Actions\PendingActionStore::list(
-			array(
-				'kind'   => self::PENDING_ACTION_KIND,
-				'status' => 'pending',
-				'limit'  => 500,
-			)
-		);
-
-		foreach ( (array) $rows as $row ) {
-			if ( self::pending_exception_relation_key( (array) $row ) === $relation_key ) {
-				return (array) $row;
+		foreach ( Intelligence_Pending_Actions::list_pending( self::PENDING_ACTION_KIND, 200 ) as $row ) {
+			if ( self::pending_exception_relation_key( $row ) === $relation_key ) {
+				return $row;
 			}
 		}
 

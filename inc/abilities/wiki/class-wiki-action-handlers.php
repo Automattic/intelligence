@@ -1,25 +1,15 @@
 <?php
 /**
- * Wiki Action Handlers — register destructive wiki verbs on DM's unified
- * PendingActionStore lane.
+ * Wiki Action Handlers — apply staged wiki edits when they are accepted.
  *
- * The six destructive wiki verbs (update, append, patch, replace-section,
- * delete, move) opt into the unified preview/approve workflow by passing
- * `preview: true`. Each verb stages the invocation via
- * `Intelligence_Wiki_Ability_Base::stage_preview()` and returns the DM
- * envelope. This file registers the corresponding `apply` + `can_resolve`
- * callbacks on `datamachine_pending_action_handlers` so that
- * `ResolvePendingActionAbility` can replay the invocation on accept.
+ * Six destructive wiki verbs (update, append, patch, replace-section, delete,
+ * move) can be staged for approval with `preview: true`; see
+ * `Intelligence_Wiki_Ability_Base::stage_preview()`. Accepting one runs the
+ * verb's own `execute()` without the `preview` flag, so the code that built
+ * the preview also applies it.
  *
- * Each `apply` callback strips the `preview` flag and re-invokes the verb's
- * `execute()` — same code path that built the preview applies it, no
- * duplicate write logic. The shared `can_resolve` callback gates on the
- * resolving user's edit_post / delete_post capability against the staged
- * wiki article id (captured in `context.post_id` at stage time).
- *
- * Soft dependency: only fires if DM core is present (the filter itself is
- * DM-owned; without DM the filter is never applied). Registering the
- * callbacks unconditionally is safe — they're no-ops when DM isn't loaded.
+ * Agents API runs the `wp_agent_pending_action_handlers` filter. Without
+ * Agents API these handlers are never asked for.
  *
  * @package Intelligence\Abilities\Wiki
  * @since   0.12.0
@@ -51,26 +41,25 @@ class Intelligence_Wiki_Action_Handlers {
 	);
 
 	/**
-	 * Wire the handlers onto DM's filter. Called once at bootstrap from
+	 * Wire the handlers. Called once at bootstrap from
 	 * register.php after all ability classes are loaded.
 	 *
 	 * @since 1.0.0
 	 */
 	public static function register(): void {
-		add_filter( 'datamachine_pending_action_handlers', array( self::class, 'register_handlers' ) );
+		add_filter( 'wp_agent_pending_action_handlers', array( self::class, 'register_handlers' ) );
 	}
 
 	/**
-	 * Filter callback: append wiki kinds to DM's handler map.
+	 * Filter callback: add wiki kinds to the pending action handlers.
 	 *
 	 * Does not overwrite existing keys — if some other plugin has
 	 * registered a kind with the same name (unlikely; namespaced to `wiki_`),
-	 * we skip it and let the earlier registration win. Matches the
-	 * defensive posture of DM's own ContentActionHandlers.
+	 * we skip it and let the earlier registration win.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param mixed $handlers Current kind → handler config map.
+	 * @param mixed $handlers Current kind → handler map.
 	 * @return array
 	 */
 	public static function register_handlers( $handlers ): array {
@@ -83,13 +72,13 @@ class Intelligence_Wiki_Action_Handlers {
 				continue;
 			}
 
-			$handlers[ $kind ] = array(
-				'apply'       => static function ( array $apply_input ) use ( $class ): array {
+			$handlers[ $kind ] = Intelligence_Pending_Actions::handler(
+				static function ( array $apply_input ) use ( $class ): array {
 					// Strip the preview flag so we hit the direct-execute path.
 					unset( $apply_input['preview'] );
 					return $class::execute( $apply_input );
 				},
-				'can_resolve' => array( self::class, 'can_resolve_wiki_edit' ),
+				array( self::class, 'may_decide_wiki_edit' )
 			);
 		}
 
@@ -97,56 +86,31 @@ class Intelligence_Wiki_Action_Handlers {
 	}
 
 	/**
-	 * Permission gate for resolving a wiki pending action.
+	 * Whether the current user may decide a staged wiki edit.
 	 *
-	 * Wiki articles use the `wiki` CPT which maps to `page` capabilities
-	 * (edit_pages / delete_pages). The ability's own permission_callback
-	 * already gated the stage step; this re-checks at resolve time because
-	 * the resolving user can differ from the staging user (e.g. agent
-	 * stages, human accepts from the editor).
-	 *
-	 * Delete uses the stricter delete_post check; every other kind uses
-	 * edit_post. Both evaluate against the staged article id captured in
-	 * `context.post_id`.
+	 * Checked again here because the person deciding can differ from the one
+	 * who staged it. Deleting needs `delete_post` on the article and every
+	 * other kind needs `edit_post`. Accepting also needs permission for the
+	 * parent and status the replayed input sets.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param array  $payload  Stored PendingAction payload.
-	 * @param string $decision accepted|rejected. Accepting also re-checks the
-	 *                         parent and status the replayed input sets.
-	 * @param int    $user_id  Resolving user id (0 if unauthenticated).
-	 * @return bool|\WP_Error True on allow, WP_Error with explanation on deny.
+	 * @param \AgentsAPI\AI\Approvals\WP_Agent_Pending_Action $action    Staged edit.
+	 * @param bool                                            $accepting Whether the decision is to accept.
 	 */
-	public static function can_resolve_wiki_edit( array $payload, string $decision, int $user_id ) {
-		$context = isset( $payload['context'] ) && is_array( $payload['context'] ) ? $payload['context'] : array();
-		$post_id = isset( $context['post_id'] ) ? (int) $context['post_id'] : 0;
-		$kind    = isset( $payload['kind'] ) ? (string) $payload['kind'] : '';
-
-		if ( $post_id <= 0 ) {
-			return new \WP_Error(
-				'intelligence_invalid_pending_action',
-				__( 'Stored wiki pending action is missing its target article id.', 'intelligence' )
-			);
+	public static function may_decide_wiki_edit( \AgentsAPI\AI\Approvals\WP_Agent_Pending_Action $action, bool $accepting ): bool {
+		$kind    = $action->get_kind();
+		$post_id = (int) ( Intelligence_Pending_Actions::context( $action )['post_id'] ?? 0 );
+		if ( $post_id <= 0 || ! current_user_can( 'wiki_delete' === $kind ? 'delete_post' : 'edit_post', $post_id ) ) {
+			return false;
 		}
 
-		$required_cap = 'wiki_delete' === $kind ? 'delete_post' : 'edit_post';
-
-		$allowed = $user_id > 0 ? user_can( $user_id, $required_cap, $post_id ) : current_user_can( $required_cap, $post_id );
-		if ( $allowed ) {
-			// The replayed input may also name a new parent or status; the
-			// resolving user must be allowed those too.
-			$class       = self::KIND_CLASS_MAP[ $kind ] ?? '';
-			$apply_input = isset( $payload['apply_input'] ) && is_array( $payload['apply_input'] ) ? $payload['apply_input'] : array();
-			$targets     = '' !== $class ? ( $class::write_targets() ?? array() ) : array();
-			if ( ! empty( $targets ) && 'accepted' === $decision ) {
-				return Intelligence_Wiki_Ability_Base::authorize_write_input( $apply_input, $targets, $user_id );
-			}
+		$class   = self::KIND_CLASS_MAP[ $kind ] ?? '';
+		$targets = '' !== $class ? ( $class::write_targets() ?? array() ) : array();
+		if ( ! $accepting || empty( $targets ) ) {
 			return true;
 		}
 
-		return new \WP_Error(
-			'intelligence_forbidden',
-			__( 'You do not have permission to resolve this wiki action.', 'intelligence' )
-		);
+		return true === Intelligence_Wiki_Ability_Base::authorize_write_input( (array) $action->get_apply_input(), $targets );
 	}
 }

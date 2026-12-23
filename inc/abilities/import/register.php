@@ -3,7 +3,7 @@
  * Wiki Import Subsystem Loader
  *
  * Registers the `intelligence/wiki-import` ability, its DM pipeline
- * tool binding, the `wiki_import` PendingAction handler, and the
+ * tool binding, the `wiki_import` pending action handler, and the
  * core adapters (`obsidian`, `markdown-folder`, `okf`) on the
  * `intelligence_wiki_import_adapters` filter.
  *
@@ -29,7 +29,7 @@ require_once __DIR__ . '/class-pending-wiki-import-handler.php';
 Intelligence_Wiki_Import_Ability::register();
 Intelligence_Wiki_Import_Ability::register_tool();
 
-// DM PendingActionStore handler for kind=wiki_import.
+// Pending action handler for kind=wiki_import.
 Intelligence_Pending_Wiki_Import_Handler::register();
 
 /**

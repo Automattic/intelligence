@@ -66,6 +66,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once dirname( __DIR__, 2 ) . '/class-intelligence-pending-actions.php';
+
 require_once dirname( __DIR__, 2 ) . '/wiki/class-intelligence-wiki-public-read-policy.php';
 
 /**
@@ -648,8 +650,8 @@ abstract class Intelligence_Wiki_Ability_Base {
 	}
 
 	/**
-	 * Stage a destructive wiki edit for user approval via DM's unified
-	 * PendingActionStore lane.
+	 * Stage a destructive wiki edit for user approval as a Data Machine
+	 * pending action.
 	 *
 	 * Subclasses call this from their preview branch (`! empty( $input['preview'] )`)
 	 * and return the envelope directly. The envelope tells the AI to show the
@@ -668,14 +670,14 @@ abstract class Intelligence_Wiki_Ability_Base {
 	 *
 	 * @param array $args {
 	 *     Staging arguments. All keys are forwarded into the canonical preview
-	 *     payload and/or the DM PendingAction envelope.
+	 *     payload and/or the DM pending action envelope.
 	 *
 	 *     @type int    $post_id             Target wiki article ID. Used for the
 	 *                                       `context` scope so can_resolve can gate
 	 *                                       on edit_post/delete_post.
 	 *     @type string $kind                Required. PendingAction kind — must match
 	 *                                       a handler registered on
-	 *                                       `datamachine_pending_action_handlers`.
+	 *                                       `wp_agent_pending_action_handlers`.
 	 *                                       Wiki verbs use `wiki_<verb>`.
 	 *     @type string $summary             Required. Human-readable one-liner.
 	 *     @type string $diff_type           Canonical diff type: edit|insert|delete|move.
@@ -717,7 +719,7 @@ abstract class Intelligence_Wiki_Ability_Base {
 		// Pre-generate the action_id so the canonical payload can embed
 		// `actionId` at build time. PendingActionHelper::stage() accepts the
 		// same id back and reuses it instead of minting a fresh one.
-		$action_id = \DataMachine\Engine\AI\Actions\PendingActionStore::generate_id();
+		$action_id = Intelligence_Pending_Actions::generate_id();
 
 		$preview_data = \DataMachine\Abilities\Content\CanonicalDiffPreview::build(
 			array(

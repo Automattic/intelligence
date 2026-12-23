@@ -61,7 +61,7 @@ require_once __DIR__ . '/class-wiki-brain-recent-signals-ability.php';
 require_once __DIR__ . '/class-wiki-graph-search-entities-ability.php';
 require_once __DIR__ . '/class-wiki-graph-related-entities-ability.php';
 
-// DM PendingActionStore handlers — depends on every destructive verb
+// Pending action handlers — depends on every destructive verb
 // class existing, so load after the per-verb requires above.
 require_once __DIR__ . '/class-wiki-action-handlers.php';
 
@@ -135,8 +135,8 @@ Intelligence_Wiki_Brain_Recent_Signals_Ability::register_tool();
 Intelligence_Wiki_Graph_Search_Entities_Ability::register_tool();
 Intelligence_Wiki_Graph_Related_Entities_Ability::register_tool();
 
-// Register the six destructive verbs as kinds on DM's
-// `datamachine_pending_action_handlers` filter so `preview: true` staging
+// Register the six destructive verbs as kinds on the
+// `wp_agent_pending_action_handlers` filter so `preview: true` staging
 // can be resolved by `agents/resolve-pending-action`.
 Intelligence_Wiki_Action_Handlers::register();
 Intelligence_Wiki_Upsert_Ability::register_pending_action_handlers();

@@ -9,8 +9,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-use DataMachine\Engine\AI\Actions\PendingActionStore;
-use DataMachine\Engine\AI\Actions\ResolvePendingActionAbility;
 use DataMachine\Engine\AI\System\Tasks\SystemTask;
 
 class Intelligence_Wiki_Generated_Page_Decision_Task extends SystemTask {
@@ -48,9 +46,9 @@ class Intelligence_Wiki_Generated_Page_Decision_Task extends SystemTask {
 	 * @param array $params Task params.
 	 */
 	public function executeTask( int $jobId, array $params ): void {
-		if ( ! class_exists( PendingActionStore::class ) || ! class_exists( ResolvePendingActionAbility::class ) ) {
+		if ( ! Intelligence_Pending_Actions::available() ) {
 			// @phpstan-ignore-next-line Runtime SystemTask exposes failJob(); older CI dependency stubs may not.
-			$this->failJob( $jobId, 'Data Machine PendingAction classes are unavailable.' );
+			$this->failJob( $jobId, Intelligence_Pending_Actions::UNAVAILABLE );
 			return;
 		}
 
@@ -60,14 +58,7 @@ class Intelligence_Wiki_Generated_Page_Decision_Task extends SystemTask {
 
 		$limit = max( 1, min( 200, (int) ( $params['limit'] ?? 50 ) ) );
 		$apply = ! empty( $params['apply'] ) && ! in_array( (string) $params['apply'], array( '0', 'false', 'no' ), true );
-		// @phpstan-ignore-next-line Runtime Data Machine exposes PendingActionStore::list(); older CI dependency stubs may not.
-		$rows = PendingActionStore::list(
-			array(
-				'kind'   => self::PENDING_ACTION_KIND,
-				'status' => 'pending',
-				'limit'  => $limit,
-			)
-		);
+		$rows  = Intelligence_Pending_Actions::list_pending( self::PENDING_ACTION_KIND, $limit );
 
 		$results = array(
 			'inspected' => 0,
@@ -95,28 +86,15 @@ class Intelligence_Wiki_Generated_Page_Decision_Task extends SystemTask {
 				continue;
 			}
 
-			$resolved = ResolvePendingActionAbility::execute(
-				array(
-					'action_id' => $action_id,
-					'decision'  => 'accepted',
-					'resolver'  => 'system:wiki-generated-page-decision',
-				)
-			);
-			if ( is_wp_error( $resolved ) ) {
-				$resolved = array(
-					'success' => false,
-					'error'   => $resolved->get_error_message(),
-				);
-			}
-
-			if ( ! empty( $resolved['success'] ) ) {
+			$resolved = Intelligence_Pending_Actions::decide_as_task( Intelligence_Pending_Actions::TASK_GENERATED_PAGE_DECISION, $action_id, true );
+			if ( ! is_wp_error( $resolved ) ) {
 				++$results['accepted'];
 				continue;
 			}
 
 			$results['errors'][] = array(
 				'action_id' => $action_id,
-				'error'     => (string) ( $resolved['error'] ?? 'Failed to resolve pending action.' ),
+				'error'     => $resolved->get_error_message(),
 			);
 		}
 

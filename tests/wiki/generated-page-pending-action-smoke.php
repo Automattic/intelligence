@@ -10,27 +10,16 @@
  */
 
 namespace DataMachine\Engine\AI\Actions {
-	class PendingActionStore {
-		public static function generate_id(): string {
-			return 'act_generated_page_review';
-		}
-
-		public static function store( string $id, array $payload ): bool {
-			$GLOBALS['__pending_store'][ $id ] = $payload;
-			return true;
-		}
-	}
-
 	class PendingActionHelper {
 		public static function stage( array $args ): array {
-			$id = (string) ( $args['action_id'] ?? PendingActionStore::generate_id() );
-			PendingActionStore::store( $id, array(
+			$id = (string) $args['action_id'];
+			$GLOBALS['__pending_store'][ $id ] = array(
 				'kind'         => $args['kind'] ?? '',
 				'summary'      => $args['summary'] ?? '',
 				'apply_input'  => $args['apply_input'] ?? array(),
 				'preview_data' => $args['preview_data'] ?? array(),
 				'context'      => $args['context'] ?? array(),
-			) );
+			);
 
 			return array(
 				'success'      => true,
@@ -48,6 +37,8 @@ namespace {
 	if ( ! defined( 'ABSPATH' ) ) {
 		define( 'ABSPATH', __DIR__ );
 	}
+
+function wp_generate_uuid4(): string { return 'generated_page_review'; }
 
 	if ( ! function_exists( 'is_wp_error' ) ) {
 		function is_wp_error( $value ) { return $value instanceof WP_Error; }

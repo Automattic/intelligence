@@ -126,12 +126,12 @@ add_filter(
 );
 
 /**
- * Register wiki SystemTask PendingAction resolvers.
+ * Register the pending action handlers for changes staged by wiki SystemTasks.
  *
  * @since 1.0.0
  */
 add_filter(
-	'datamachine_pending_action_handlers',
+	'wp_agent_pending_action_handlers',
 	static function ( array $handlers ): array {
 		if ( ! class_exists( '\DataMachine\Engine\AI\System\Tasks\SystemTask' ) ) {
 			return $handlers;

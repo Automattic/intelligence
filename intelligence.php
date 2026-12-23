@@ -65,6 +65,10 @@ function intelligence_bootstrap(): void {
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-capabilities.php';
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-access-provenance.php';
 
+	// Pending actions: staged changes that wait for a decision in the Agents API store.
+	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-pending-actions.php';
+	Intelligence_Pending_Actions::register();
+
 	// Wiki post type — hierarchical knowledge base for LLM wiki pattern.
 	require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-post-type.php';
 	Intelligence_Wiki_Post_Type::register();

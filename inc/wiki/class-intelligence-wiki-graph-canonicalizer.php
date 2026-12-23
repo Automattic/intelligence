@@ -9,12 +9,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once dirname( __DIR__ ) . '/class-intelligence-pending-actions.php';
+
 /**
  * Normalizes model-supplied graph IDs before strict schema validation.
  */
 class Intelligence_Wiki_Graph_Canonicalizer {
 
-	private const PENDING_ACTION_KIND = 'wiki_graph_entity_review';
+	public const PENDING_ACTION_KIND = 'wiki_graph_entity_review';
 
 	/**
 	 * Canonicalize entity IDs and relation endpoints for one root.
@@ -418,7 +420,7 @@ class Intelligence_Wiki_Graph_Canonicalizer {
 			return array();
 		}
 
-		if ( ! class_exists( '\DataMachine\Engine\AI\Actions\PendingActionHelper' ) || ! class_exists( '\DataMachine\Engine\AI\Actions\PendingActionStore' ) ) {
+		if ( ! class_exists( '\DataMachine\Engine\AI\Actions\PendingActionHelper' ) ) {
 			return array(
 				array(
 					'success' => false,
@@ -430,7 +432,7 @@ class Intelligence_Wiki_Graph_Canonicalizer {
 		$staged = array();
 		foreach ( $signals as $signal ) {
 			$summary   = 'Review wiki graph entity canonicalization signal for root ' . $root;
-			$action_id = \DataMachine\Engine\AI\Actions\PendingActionStore::generate_id();
+			$action_id = Intelligence_Pending_Actions::generate_id();
 			$envelope  = \DataMachine\Engine\AI\Actions\PendingActionHelper::stage(
 				array(
 					'action_id'   => $action_id,

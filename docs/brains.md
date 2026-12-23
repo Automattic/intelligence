@@ -196,7 +196,7 @@ Other system tasks registered by Intelligence: `wiki_graph_maintain`, `wiki_sour
 
 ## Review queue
 
-Maintenance and graph extraction stage risky changes as Data Machine pending actions. Frontends review them through Intelligence's REST contract instead of calling Data Machine directly:
+Maintenance and graph extraction stage risky changes as pending actions in the Agents API store. Frontends review them through Intelligence's REST contract instead of calling Data Machine or Agents API directly:
 
 ```http
 GET  /wp-json/intelligence/v1/wiki/review-items?root=acme&limit=50
@@ -207,7 +207,7 @@ Content-Type: application/json
 { "root": "acme", "decision": "accept", "note": "Evidence supports the change." }
 ```
 
-Decisions are `accept`, `reject`, and `keep_pending`. `accept` and `reject` resolve the Data Machine pending action, so its own handler and capability checks still apply. Access defaults to `edit_pages`; change it with the `intelligence_wiki_review_capability` filter.
+Decisions are `accept`, `reject`, and `keep_pending`. `accept` and `reject` resolve the pending action through Agents API. Only the person the action was raised for, or someone with `manage_options`, can decide it, and they also need permission for the change itself, such as `edit_post` on the article. An accepted change is applied once. Access defaults to `edit_pages`; change it with the `intelligence_wiki_review_capability` filter.
 
 Each item has a stable shape:
 
@@ -235,11 +235,13 @@ Each item has a stable shape:
 | Pending action kind | Review type | Source |
 |---|---|---|
 | `intelligence_wiki_generated_page_decision` | `generated_page` | Ambiguous generated page creation or update. |
-| `intelligence_wiki_private_identifier_review` | `audit_finding` | Generated text that needs a safety review. |
+| `intelligence_wiki_private_identifier_review` | `audit_finding` | Generated text that needs a safety review. Can only be rejected. |
 | `wiki_maintain_mutation` | `wiki_structure` | Moves, trash, dedupe, and stub creation from `wiki_maintain`. |
 | `wiki_graph_exception` | `graph_fact` | Graph relations that need a decision. |
 
-Without Data Machine's pending-action abilities, the endpoints return a structured unavailable error.
+The `wiki_generated_page_decision` and `wiki_graph_maintain` tasks decide clear cases themselves. Those actions are recorded as decided by `system:wiki-generated-page-decision`, `system:wiki-graph-maintain`, or `system:wiki-graph-maintain-ai-review`. An AI review's `reason`, `evidence`, and `consulted_agent` are kept under `review` in the action's stored result, or with the error in the job's result when applying the change fails.
+
+Without Data Machine's and Agents API's pending-action abilities, the endpoints return a structured unavailable error.
 
 ## Choosing the right tool
 

@@ -55,30 +55,16 @@ namespace DataMachine\Engine\Tasks {
 }
 
 namespace DataMachine\Engine\AI\Actions {
-	class PendingActionStore {
-		public static function generate_id(): string {
-			return 'act_' . str_pad( (string) ( count( $GLOBALS['intel_pending_store'] ?? array() ) + 1 ), 4, '0', STR_PAD_LEFT );
-		}
-
-		public static function store( string $id, array $payload ): bool {
-			$GLOBALS['intel_pending_store'][ $id ] = $payload;
-			return true;
-		}
-	}
-
 	class PendingActionHelper {
 		public static function stage( array $args ): array {
-			$action_id = (string) ( $args['action_id'] ?? PendingActionStore::generate_id() );
-			PendingActionStore::store(
-				$action_id,
-				array(
+			$action_id = (string) $args['action_id'];
+			$GLOBALS['intel_pending_store'][ $action_id ] = array(
 					'kind'         => $args['kind'] ?? '',
 					'summary'      => $args['summary'] ?? '',
 					'apply_input'  => $args['apply_input'] ?? array(),
 					'preview_data' => $args['preview_data'] ?? array(),
 					'context'      => $args['context'] ?? array(),
-				)
-			);
+				);
 
 			return array(
 				'staged'       => true,
@@ -112,6 +98,8 @@ namespace {
 	if ( ! defined( 'ABSPATH' ) ) {
 		define( 'ABSPATH', __DIR__ );
 	}
+
+function wp_generate_uuid4(): string { return str_pad( (string) ( count( $GLOBALS['intel_pending_store'] ?? array() ) + 1 ), 4, '0', STR_PAD_LEFT ); }
 
 	if ( ! class_exists( 'WP_Error' ) ) {
 		class WP_Error {
@@ -404,7 +392,7 @@ namespace {
 	$task->executeTask( 2001, array( 'dry_run' => true, 'root_path' => 'woocommerce' ) );
 	$job = $GLOBALS['intel_completed_jobs'][2001] ?? array();
 	intel_assert( empty( $job['pending_actions'] ?? array() ), 'plain dry-run does not stage pending actions by default' );
-	intel_assert( empty( $GLOBALS['intel_pending_store'] ), 'plain dry-run leaves PendingActionStore empty' );
+	intel_assert( empty( $GLOBALS['intel_pending_store'] ), 'plain dry-run stages nothing' );
 
 	reset_world();
 	$task->executeTask( 2002, array( 'dry_run' => true, 'stage_pending_actions' => true, 'root_path' => 'woocommerce' ) );
@@ -428,11 +416,7 @@ namespace {
 	intel_assert( null === pending_for_post( 12 ), 'direct child of scoped root remains protected from stub staging' );
 	intel_assert( 'publish' === $GLOBALS['intel_posts'][13]->post_status, 'staging does not mutate the target post' );
 
-	$handlers = Intelligence_Wiki_Maintain_Task::register_pending_action_handler( array() );
-	intel_assert( isset( $handlers['wiki_maintain_mutation'] ), 'PendingAction handler registered' );
-	intel_assert( is_callable( $handlers['wiki_maintain_mutation']['apply'] ), 'apply handler is callable' );
-
-	$apply = $handlers['wiki_maintain_mutation']['apply'];
+	$apply  = array( Intelligence_Wiki_Maintenance_Pending_Action::class, 'apply_pending_action' );
 	$result = $apply( $stub_pending['apply_input'] );
 	intel_assert( true === ( $result['success'] ?? false ), 'approved PendingAction applies successfully' );
 	intel_assert( 'trash' === $GLOBALS['intel_posts'][13]->post_status, 'approved action mutates only the selected post' );
@@ -464,9 +448,6 @@ namespace {
 	}
 	intel_assert( null !== $summary_pending, 'organizer pluralizes summary sections as summaries' );
 
-	$GLOBALS['intel_caps']['edit_post:20'] = true;
-	$resolver_payload = array( 'context' => array( 'parent_id' => 20, 'mutation_action' => 'create_section_and_reparent' ) );
-	intel_assert( true === Intelligence_Wiki_Maintain_Task::can_resolve_pending_action( $resolver_payload, 'accepted', 0 ), 'section resolver checks edit_post on target parent' );
 	$result = $apply( $section_pending['apply_input'] );
 	intel_assert( true === ( $result['success'] ?? false ), 'approved section PendingAction applies successfully' );
 	intel_assert( count( $result['moved_post_ids'] ?? array() ) === 4, 'approved section action reparents clustered posts' );
@@ -542,12 +523,6 @@ namespace {
 	);
 	intel_assert( false === ( $blocked['success'] ?? true ), 'approved-action path still blocks structural stub trashing' );
 	intel_assert( 'publish' === $GLOBALS['intel_posts'][12]->post_status, 'blocked structural stub remains published' );
-
-	$payload = array( 'context' => array( 'post_id' => 13, 'mutation_action' => 'trash' ) );
-	$denied = Intelligence_Wiki_Maintain_Task::can_resolve_pending_action( $payload, 'accepted', 0 );
-	intel_assert( is_wp_error( $denied ), 'trash resolver denies without delete_post cap' );
-	$GLOBALS['intel_caps']['delete_post:13'] = true;
-	intel_assert( true === Intelligence_Wiki_Maintain_Task::can_resolve_pending_action( $payload, 'accepted', 0 ), 'trash resolver accepts delete_post cap' );
 
 	echo "\n=== maintain-pending-action-smoke: ALL PASS ===\n";
 }

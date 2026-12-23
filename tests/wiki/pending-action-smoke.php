@@ -1,88 +1,16 @@
 <?php
 /**
- * Smoke tests for the wiki verbs' adoption of DM's unified
- * PendingActionStore lane.
- *
- * Exercises:
- *   - stage_preview() validation (missing kind → structured error)
- *   - each destructive verb's preview path:
- *       * returns a well-formed envelope (staged=true, action_id, preview)
- *       * stores apply_input with `preview` stripped
- *       * does NOT mutate post content
- *   - Action_Handlers filter registration: all 6 kinds appended with
- *     apply + can_resolve callbacks
- *   - apply callback round-trips: strips preview, re-invokes execute(),
- *     DOES mutate (closes the accept loop)
- *   - can_resolve_wiki_edit gates correctly — edit_post for normal
- *     verbs, delete_post for wiki_delete, missing context → WP_Error
- *   - regression guard: direct path (no preview flag) unchanged
+ * Smoke tests for staging wiki edits and deciding them, using the real Agents
+ * API store and resolver.
  *
  *   php tests/wiki/pending-action-smoke.php
- *
- * Pure PHP, no PHPUnit. Matches the style of tests/wiki/append-ability-smoke.php.
  *
  * @package Intelligence\Tests
  * @since   0.12.0
  */
 
-// ---------------------------------------------------------------------
-// DM stubs — must be declared before any global code, hence a bracketed
-// namespace up top. The wiki base class calls PendingActionHelper::stage()
-// and CanonicalDiffPreview::build() via fully-qualified names.
-// ---------------------------------------------------------------------
-
-namespace DataMachine\Engine\AI\Actions {
-	class PendingActionStore {
-		public static function generate_id(): string {
-			return sprintf(
-				'act_%08x-%04x-%04x-%04x-%012x',
-				mt_rand( 0, 0xffffffff ),
-				mt_rand( 0, 0xffff ),
-				mt_rand( 0, 0xffff ),
-				mt_rand( 0, 0xffff ),
-				mt_rand( 0, 0xffffffffffff )
-			);
-		}
-		public static function store( string $id, array $payload ): bool {
-			$GLOBALS['__pending_store'][ $id ] = $payload;
-			return true;
-		}
-		public static function get( string $id ): ?array {
-			return $GLOBALS['__pending_store'][ $id ] ?? null;
-		}
-		public static function delete( string $id ): bool {
-			unset( $GLOBALS['__pending_store'][ $id ] );
-			return true;
-		}
-	}
-	class PendingActionHelper {
-		public static function stage( array $args ): array {
-			$kind        = $args['kind'] ?? '';
-			$apply_input = $args['apply_input'] ?? array();
-			$action_id   = $args['action_id'] ?? PendingActionStore::generate_id();
-
-			if ( '' === $kind || empty( $apply_input ) ) {
-				return array( 'staged' => false, 'error' => 'invalid' );
-			}
-
-			PendingActionStore::store( $action_id, array(
-				'kind'         => $kind,
-				'summary'      => $args['summary'] ?? '',
-				'apply_input'  => $apply_input,
-				'preview_data' => $args['preview_data'] ?? array(),
-				'context'      => $args['context'] ?? array(),
-			) );
-
-			return array(
-				'staged'       => true,
-				'action_id'    => $action_id,
-				'kind'         => $kind,
-				'summary'      => $args['summary'] ?? '',
-				'preview'      => $args['preview_data'] ?? array(),
-				'resolve_with' => 'resolve_pending_action',
-			);
-		}
-	}
+namespace {
+	require_once dirname( __DIR__ ) . '/_agents-api-approvals.php';
 }
 
 namespace DataMachine\Abilities\Content {
@@ -111,21 +39,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 // WP stubs.
 // ---------------------------------------------------------------------
 
-if ( ! function_exists( 'is_wp_error' ) ) {
-	function is_wp_error( $v ) { return $v instanceof WP_Error; }
-}
-if ( ! class_exists( 'WP_Error' ) ) {
-	class WP_Error {
-		private string $code;
-		private string $msg;
-		public function __construct( string $code = '', string $msg = '' ) {
-			$this->code = $code;
-			$this->msg  = $msg;
-		}
-		public function get_error_message() { return $this->msg; }
-		public function get_error_code() { return $this->code; }
-	}
-}
 if ( ! class_exists( 'WP_Post' ) ) {
 	class WP_Post {
 		public int $ID = 0;
@@ -138,15 +51,9 @@ if ( ! class_exists( 'WP_Post' ) ) {
 	}
 }
 
-$GLOBALS['__posts']         = array();
+$GLOBALS['__posts']   = &$GLOBALS['__agents_api_smoke_posts'];
 $GLOBALS['__trashed']       = array();
-$GLOBALS['__current_cap']   = array();
-$GLOBALS['__pending_store'] = array();
-$GLOBALS['__filters']       = array();
 
-if ( ! function_exists( 'get_post' ) ) {
-	function get_post( $id ) { return $GLOBALS['__posts'][ (int) $id ] ?? null; }
-}
 if ( ! function_exists( 'get_posts' ) ) {
 	function get_posts( $args ) { return $GLOBALS['__posts_query_result'] ?? array(); }
 }
@@ -177,46 +84,11 @@ if ( ! function_exists( 'wp_trash_post' ) ) {
 		return $GLOBALS['__posts'][ (int) $id ];
 	}
 }
-if ( ! function_exists( 'current_user_can' ) ) {
-	function current_user_can( $cap, $object_id = null ) {
-		$key = $cap . ( null !== $object_id ? ':' . $object_id : '' );
-		return ! empty( $GLOBALS['__current_cap'][ $key ] );
-	}
-}
-if ( ! function_exists( 'user_can' ) ) {
-	function user_can( $user_id, $cap, $object_id = null ) {
-		$key = $user_id . ':' . $cap . ( null !== $object_id ? ':' . $object_id : '' );
-		return ! empty( $GLOBALS['__current_cap'][ $key ] );
-	}
-}
-if ( ! function_exists( 'apply_filters' ) ) {
-	function apply_filters( $hook, $value, ...$args ) {
-		if ( empty( $GLOBALS['__filters'][ $hook ] ) ) {
-			return $value;
-		}
-		foreach ( $GLOBALS['__filters'][ $hook ] as $cb ) {
-			$value = $cb( $value, ...$args );
-		}
-		return $value;
-	}
-}
-if ( ! function_exists( 'add_filter' ) ) {
-	function add_filter( $hook, $cb, $priority = 10, $accepted = 1 ) {
-		$GLOBALS['__filters'][ $hook ][] = $cb;
-		return true;
-	}
-}
 if ( ! function_exists( 'sanitize_key' ) ) {
 	function sanitize_key( $s ) { return strtolower( preg_replace( '/[^a-z0-9_]/i', '', (string) $s ) ); }
 }
 if ( ! function_exists( 'wp_strip_all_tags' ) ) {
 	function wp_strip_all_tags( $s ) { return strip_tags( (string) $s ); }
-}
-if ( ! function_exists( 'get_current_user_id' ) ) {
-	function get_current_user_id() { return $GLOBALS['__current_uid'] ?? 1; }
-}
-if ( ! function_exists( '__' ) ) {
-	function __( $text, $domain = '' ) { return $text; }
 }
 
 // ---------------------------------------------------------------------
@@ -266,6 +138,7 @@ require_once dirname( __DIR__, 1 ) . '/../inc/abilities/wiki/class-wiki-replace-
 require_once dirname( __DIR__, 1 ) . '/../inc/abilities/wiki/class-wiki-delete-ability.php';
 require_once dirname( __DIR__, 1 ) . '/../inc/abilities/wiki/class-wiki-move-ability.php';
 require_once dirname( __DIR__, 1 ) . '/../inc/abilities/wiki/class-wiki-action-handlers.php';
+require_once dirname( __DIR__, 1 ) . '/../inc/abilities/wiki/class-wiki-upsert-ability.php';
 
 function intel_assert( bool $cond, string $message ): void {
 	if ( $cond ) {
@@ -316,12 +189,12 @@ intel_assert( true === $r['staged'], 'envelope.staged=true' );
 intel_assert( str_starts_with( $r['action_id'], 'act_' ), 'action_id minted' );
 intel_assert( 'wiki_append' === $r['kind'], 'kind=wiki_append' );
 intel_assert( $before === $GLOBALS['__posts'][ $id ]->post_content, 'post_content UNCHANGED in preview mode' );
-intel_assert( isset( $GLOBALS['__pending_store'][ $r['action_id'] ] ), 'payload landed in store' );
-$stored = $GLOBALS['__pending_store'][ $r['action_id'] ];
+intel_assert( 'pending' === intel_action( $r['action_id'] )->get_status(), 'payload landed in store' );
+$stored = intel_action( $r['action_id'] )->to_array();
 intel_assert( 'wiki_append' === $stored['kind'], 'stored kind matches' );
 intel_assert( ! array_key_exists( 'preview', $stored['apply_input'] ), 'apply_input has preview stripped' );
 intel_assert( 'added line' === $stored['apply_input']['content'], 'apply_input preserves content' );
-intel_assert( $id === $stored['context']['post_id'], 'context.post_id recorded' );
+intel_assert( $id === $stored['metadata']['datamachine']['context']['post_id'], 'context.post_id recorded' );
 
 // =====================================================================
 echo "\n[3] wiki-patch preview — localized diff items, unchanged body\n";
@@ -415,64 +288,119 @@ intel_assert( str_contains( $r['summary'], 'New Parent' ), 'summary shows new pa
 intel_assert( $old_parent === $GLOBALS['__posts'][ $id ]->post_parent, 'post_parent unchanged' );
 
 // =====================================================================
-echo "\n[9] Action_Handlers::register_handlers appends all 6 kinds\n";
+echo "\n[9] an accepted edit is applied once, for someone who may edit the article\n";
 Intelligence_Wiki_Action_Handlers::register();
-$handlers = apply_filters( 'datamachine_pending_action_handlers', array() );
-foreach ( array( 'wiki_update', 'wiki_append', 'wiki_patch', 'wiki_replace_section', 'wiki_delete', 'wiki_move' ) as $kind ) {
-	intel_assert( isset( $handlers[ $kind ] ), "{$kind} registered" );
-	intel_assert( is_callable( $handlers[ $kind ]['apply'] ), "{$kind}.apply is callable" );
-	intel_assert( is_callable( $handlers[ $kind ]['can_resolve'] ), "{$kind}.can_resolve is callable" );
+Intelligence_Wiki_Upsert_Ability::register_pending_action_handlers();
+$GLOBALS['intel_user_caps'] = array(
+	1 => array( 'manage_options', 'edit_post:401', 'edit_post:402', 'delete_post:403' ),
+	2 => array( 'edit_post:400', 'edit_post:403', 'edit_post:404', 'edit_post:410' ),
+	3 => array( 'edit_post:400' ),
+);
+/** Stage a verb as a user and return the action ID. */
+function stage_as( int $user, string $verb, array $input ): string {
+	$GLOBALS['intel_user'] = $user;
+	return $verb::execute( $input + array( 'preview' => true ) )['action_id'];
 }
+seed_post( 400, 'body one' );
+$action = stage_as( 2, Intelligence_Wiki_Append_Ability::class, array( 'slug' => '400', 'content' => 'two' ) );
+intel_assert( str_starts_with( $action, 'act_' ), 'the action is stored under an act_ ID' );
+intel_assert( is_wp_error( intel_decide( $action, 'accepted', 3, array( 'resolver' => 'system:wiki-graph-maintain' ) ) ), 'an editor it was not raised for is refused, whatever their context claims' );
+intel_assert( is_wp_error( intel_decide( $action, 'accepted', 1 ) ), 'a manager who cannot edit the article is refused' );
+intel_assert( 'body one' === get_post( 400 )->post_content && 'pending' === intel_action( $action )->get_status(), 'a refusal changes nothing' );
+$result = intel_decide( $action, 'accepted', 2, array( 'reason' => 'made up' ) );
+intel_assert( ! is_wp_error( $result ) && ! isset( $result['review'] ), 'the person it was raised for can accept it, and their context is not kept as a review' );
+intel_assert( "body one\n\ntwo" === get_post( 400 )->post_content, 'the edit is applied' );
+intel_assert( is_wp_error( intel_decide( $action, 'accepted', 2 ) ), 'accepting twice is refused' );
+intel_assert( "body one\n\ntwo" === get_post( 400 )->post_content, 'the edit is not applied twice' );
 
 // =====================================================================
-echo "\n[10] apply callback strips `preview` and mutates — closes the accept loop\n";
-$id     = seed_post( 400, 'body one' );
-$apply  = $handlers['wiki_append']['apply'];
-// Simulate what ResolvePendingActionAbility does on accept: pull apply_input
-// from the staged payload, dispatch to the registered apply callback.
-$result = $apply( array( 'slug' => (string) $id, 'content' => 'two', 'preview' => true ) );
-intel_assert( true === $result['success'], 'apply returns success=true' );
-intel_assert( "body one\n\ntwo" === $GLOBALS['__posts'][ $id ]->post_content, 'post mutated on apply' );
-intel_assert( empty( $result['is_preview'] ), 'apply result has no is_preview — direct path ran' );
+echo "\n[10] a rejected edit is not applied\n";
+seed_post( 401, 'keep me' );
+$action = stage_as( 1, Intelligence_Wiki_Append_Ability::class, array( 'slug' => '401', 'content' => 'no' ) );
+intel_assert( ! is_wp_error( intel_decide( $action, 'rejected' ) ), 'rejection succeeds' );
+intel_assert( 'rejected' === intel_action( $action )->get_status() && 'keep me' === get_post( 401 )->post_content, 'nothing is applied' );
 
 // =====================================================================
-echo "\n[11] can_resolve_wiki_edit — edit_post cap gates normal kinds\n";
-$GLOBALS['__current_cap'] = array();  // nothing allowed
-$payload                  = array(
-	'kind'    => 'wiki_update',
-	'context' => array( 'post_id' => 500 ),
+echo "\n[11] approval covers only the exact stored input, once\n";
+seed_post( 402, 'original' );
+$action   = intel_action( stage_as( 1, Intelligence_Wiki_Append_Ability::class, array( 'slug' => '402', 'content' => 'approved' ) ) );
+$handler  = apply_filters( 'wp_agent_pending_action_handlers', array() )['wiki_append'];
+$accepted = AgentsAPI\AI\Approvals\WP_Agent_Approval_Decision::accepted();
+$context  = array( 'receipt' => new AgentsAPI\AI\Approvals\WP_Agent_Pending_Action_Receipt( $action->get_action_id(), 'wiki_append', $action->get_apply_input(), 'user:1' ) );
+$changed  = $action->to_array();
+
+$changed['apply_input']['content'] = 'swapped';
+
+$changed = AgentsAPI\AI\Approvals\WP_Agent_Pending_Action::from_array( $changed );
+intel_assert( is_wp_error( $handler->handle_pending_action( $changed, $accepted, array(), $context ) ), 'changed input is refused' );
+intel_assert( is_wp_error( $handler->handle_pending_action( $action, $accepted ) ), 'a missing receipt is refused' );
+intel_assert( 'original' === get_post( 402 )->post_content, 'neither is applied' );
+$handler->handle_pending_action( $action, $accepted, array(), $context );
+intel_assert( is_wp_error( $handler->handle_pending_action( $action, $accepted, array(), $context ) ), 'a used receipt is refused' );
+intel_assert( "original\n\napproved" === get_post( 402 )->post_content, 'the edit is applied once' );
+
+// =====================================================================
+echo "\n[12] a delete needs delete_post, and a move needs its new parent\n";
+seed_post( 403, 'delete me' );
+$action = stage_as( 2, Intelligence_Wiki_Delete_Ability::class, array( 'slug' => '403' ) );
+intel_assert( is_wp_error( intel_decide( $action, 'accepted', 2 ) ), 'edit_post alone does not allow a delete' );
+intel_assert( ! is_wp_error( intel_decide( $action, 'accepted' ) ) && in_array( 403, $GLOBALS['__trashed'], true ), 'delete_post does' );
+
+seed_post( 404, 'child' );
+seed_post( 410, '' );
+seed_post( 411, '' );
+$action = stage_as( 2, Intelligence_Wiki_Move_Ability::class, array( 'slug' => '404', 'parent' => '411' ) );
+intel_assert( is_wp_error( intel_decide( $action, 'accepted', 2 ) ), 'a move under a parent they cannot edit is refused' );
+intel_assert( ! is_wp_error( intel_decide( $action, 'rejected', 2 ) ) && 0 === get_post( 404 )->post_parent, 'they can still reject it' );
+$action = stage_as( 2, Intelligence_Wiki_Move_Ability::class, array( 'slug' => '404', 'parent' => '410' ) );
+intel_assert( ! is_wp_error( intel_decide( $action, 'accepted', 2 ) ) && 410 === get_post( 404 )->post_parent, 'a move under a parent they can edit is applied' );
+
+// =====================================================================
+echo "\n[13] generated pages and private identifiers\n";
+/** Stage an action of any kind, raised for a user. */
+function stage_kind( int $user, string $kind, array $context = array() ): string {
+	return DataMachine\Engine\AI\Actions\PendingActionHelper::stage(
+		array(
+			'action_id'   => Intelligence_Pending_Actions::generate_id(),
+			'kind'        => $kind,
+			'summary'     => 'x',
+			'apply_input' => array( 'input' => array( 'title' => 'x' ) ),
+			'user_id'     => $user,
+			'context'     => $context,
+		)
+	)['action_id'];
+}
+$action = stage_kind( 2, 'intelligence_wiki_generated_page_decision' );
+intel_assert( is_wp_error( intel_decide( $action, 'accepted', 2 ) ) && 'pending' === intel_action( $action )->get_status(), 'accepting a generated page needs edit_pages' );
+intel_assert( ! is_wp_error( intel_decide( $action, 'rejected', 2 ) ), 'rejecting one does not' );
+$action = stage_kind( 1, 'intelligence_wiki_private_identifier_review' );
+intel_assert( is_wp_error( intel_decide( $action, 'accepted' ) ) && 'pending' === intel_action( $action )->get_status(), 'a private identifier review cannot be accepted' );
+intel_assert( ! is_wp_error( intel_decide( $action, 'rejected' ) ), 'it can be rejected' );
+
+// =====================================================================
+echo "\n[13b] maintenance changes and imports\n";
+require_once dirname( __DIR__, 2 ) . '/inc/wiki/class-intelligence-wiki-maintenance-pending-action.php';
+require_once dirname( __DIR__, 2 ) . '/inc/abilities/import/class-pending-wiki-import-handler.php';
+Intelligence_Pending_Wiki_Import_Handler::register();
+add_filter(
+	'wp_agent_pending_action_handlers',
+	static fn( array $handlers ): array => $handlers + array(
+		'wiki_maintain_mutation' => Intelligence_Pending_Actions::handler( '__return_true', array( Intelligence_Wiki_Maintenance_Pending_Action::class, 'may_decide_pending_action' ) ),
+	)
 );
-$denied                   = Intelligence_Wiki_Action_Handlers::can_resolve_wiki_edit( $payload, 'accepted', 0 );
-intel_assert( is_wp_error( $denied ), 'no cap → WP_Error' );
-intel_assert( 'intelligence_forbidden' === $denied->get_error_code(), 'error code = forbidden' );
-
-$GLOBALS['__current_cap']['edit_post:500'] = true;
-$allowed                                   = Intelligence_Wiki_Action_Handlers::can_resolve_wiki_edit( $payload, 'accepted', 0 );
-intel_assert( true === $allowed, 'edit_post granted → true' );
-
-// =====================================================================
-echo "\n[12] can_resolve_wiki_edit — wiki_delete requires delete_post, not edit_post\n";
-$GLOBALS['__current_cap'] = array( 'edit_post:600' => true );  // edit only
-$payload                  = array(
-	'kind'    => 'wiki_delete',
-	'context' => array( 'post_id' => 600 ),
+function __return_true(): bool { return true; }
+$cases = array(
+	array( 'wiki_maintain_mutation', array( 'mutation_action' => 'trash', 'post_id' => 13 ), 'edit_post:13', 'delete_post:13' ),
+	array( 'wiki_maintain_mutation', array( 'mutation_action' => 'create_section_and_reparent', 'parent_id' => 20, 'post_id' => 13 ), 'edit_post:13', 'edit_post:20' ),
+	array( 'wiki_import', array(), 'edit_pages', 'manage_options' ),
 );
-$denied                   = Intelligence_Wiki_Action_Handlers::can_resolve_wiki_edit( $payload, 'accepted', 0 );
-intel_assert( is_wp_error( $denied ), 'edit_post alone does NOT authorize wiki_delete' );
-
-$GLOBALS['__current_cap']['delete_post:600'] = true;
-$allowed                                     = Intelligence_Wiki_Action_Handlers::can_resolve_wiki_edit( $payload, 'accepted', 0 );
-intel_assert( true === $allowed, 'delete_post authorizes wiki_delete' );
-
-// =====================================================================
-echo "\n[13] missing context.post_id in payload → structured WP_Error\n";
-$missing = Intelligence_Wiki_Action_Handlers::can_resolve_wiki_edit(
-	array( 'kind' => 'wiki_update', 'context' => array() ),
-	'accepted',
-	0
-);
-intel_assert( is_wp_error( $missing ), 'returns WP_Error' );
-intel_assert( 'intelligence_invalid_pending_action' === $missing->get_error_code(), 'code = invalid_pending_action' );
+foreach ( $cases as list( $kind, $context, $too_little, $needed ) ) {
+	$action                        = stage_kind( 5, $kind, $context );
+	$GLOBALS['intel_user_caps'][5] = array( $too_little );
+	intel_assert( is_wp_error( intel_decide( $action, 'rejected', 5 ) ), "{$kind}: {$too_little} is not enough" );
+	$GLOBALS['intel_user_caps'][5] = array( $needed );
+	intel_assert( ! is_wp_error( intel_decide( $action, 'rejected', 5 ) ), "{$kind}: {$needed} is" );
+}
 
 // =====================================================================
 echo "\n[14] direct path (no preview) — wiki-append unchanged from pre-staging behavior\n";

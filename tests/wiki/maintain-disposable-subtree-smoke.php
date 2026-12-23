@@ -60,30 +60,16 @@ namespace DataMachine\Engine\Tasks {
 
 namespace DataMachine\Engine\AI\Actions {
 
-	class PendingActionStore {
-		public static function generate_id(): string {
-			return 'sandbox_act_' . str_pad( (string) ( count( $GLOBALS['intel_pending_store'] ?? array() ) + 1 ), 4, '0', STR_PAD_LEFT );
-		}
-
-		public static function store( string $id, array $payload ): bool {
-			$GLOBALS['intel_pending_store'][ $id ] = $payload;
-			return true;
-		}
-	}
-
 	class PendingActionHelper {
 		public static function stage( array $args ): array {
-			$action_id = (string) ( $args['action_id'] ?? PendingActionStore::generate_id() );
-			PendingActionStore::store(
-				$action_id,
-				array(
+			$action_id = (string) $args['action_id'];
+			$GLOBALS['intel_pending_store'][ $action_id ] = array(
 					'kind'         => $args['kind'] ?? '',
 					'summary'      => $args['summary'] ?? '',
 					'apply_input'  => $args['apply_input'] ?? array(),
 					'preview_data' => $args['preview_data'] ?? array(),
 					'context'      => $args['context'] ?? array(),
-				)
-			);
+				);
 
 			return array(
 				'staged'       => true,
@@ -118,6 +104,8 @@ namespace {
 	if ( ! defined( 'ABSPATH' ) ) {
 		define( 'ABSPATH', __DIR__ );
 	}
+
+function wp_generate_uuid4(): string { return str_pad( (string) ( count( $GLOBALS['intel_pending_store'] ?? array() ) + 1 ), 4, '0', STR_PAD_LEFT ); }
 
 	if ( ! class_exists( 'WP_Error' ) ) {
 		class WP_Error {
@@ -402,7 +390,7 @@ namespace {
 	intel_assert( null === pending_for_post( 202 ), 'outside-root orphan never gets staged' );
 	intel_assert( 'publish' === $GLOBALS['intel_posts'][202]->post_status, 'outside-root article is unchanged after dry-run' );
 
-	$apply = array( Intelligence_Wiki_Maintain_Task::class, 'apply_pending_action' );
+	$apply = array( Intelligence_Wiki_Maintenance_Pending_Action::class, 'apply_pending_action' );
 	foreach ( array( $leaf_pending, $dupe_pending ) as $pending ) {
 		$result = $apply( $pending['apply_input'] );
 		intel_assert( true === ( $result['success'] ?? false ), 'approved sandbox PendingAction applies successfully' );

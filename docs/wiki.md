@@ -155,7 +155,7 @@ wp intelligence wiki upsert "Daily 2026-04-19" --slug=daily/2026-04-19 --status=
 
 Slug parent refs and slash parent paths auto-create missing intermediate pages as stubs, so generators can write deep trees without creating every parent first. Pipelines call the same behavior through the `intelligence/wiki-upsert` ability and the `wiki_upsert` Data Machine step.
 
-Every wiki write (create, update, append, patch, replace-section, move, move-batch, delete, upsert, add-document, observe) works on plain WordPress. With Data Machine active, `upsert` hands the final post write to `datamachine/upsert-post`. Passing `preview=true` to a write ability stages the edit in Data Machine's pending-action review queue; without Data Machine that one option returns `intelligence_data_machine_required` and nothing is written.
+Every wiki write (create, update, append, patch, replace-section, move, move-batch, delete, upsert, add-document, observe) works on plain WordPress. With Data Machine active, `upsert` hands the final post write to `datamachine/upsert-post`. Passing `preview=true` to a write ability has Data Machine stage the edit for review in the Agents API pending action store; without Data Machine that one option returns `intelligence_data_machine_required` and nothing is written.
 
 ## Documents
 
@@ -223,7 +223,7 @@ The adapter accepts markdown content from `resource` as a string, or from `resou
 
 The `intelligence_okf_import_document` filter lets other plugins normalize OKF documents before Intelligence maps them to wiki pages. Intelligence imports OKF; it does not export it.
 
-`--preview` is the default and stages the import as a Data Machine pending action. Pass `--apply` to write directly.
+`--preview` is the default and stages the import as a pending action. Pass `--apply` to write directly.
 
 ## Who Made Each Change
 

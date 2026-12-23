@@ -22,14 +22,6 @@
  * @package Intelligence\Tests
  */
 
-namespace DataMachine\Engine\AI\Actions {
-	class PendingActionStore {
-		public static function generate_id(): string {
-			return 'act_test';
-		}
-	}
-}
-
 namespace {
 	// phpcs:disable WordPress.WP.AlternativeFunctions -- Host smoke builds a temporary vault on disk.
 

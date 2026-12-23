@@ -181,21 +181,4 @@ wtp_assert( empty( $r['success'] ) && 'intelligence_forbidden' === ( $r['data'][
 $r = Intelligence_Wiki_Delete_Ability::handle_tool_call( array( 'slug' => '10' ) );
 wtp_assert( empty( $r['success'] ) && 'intelligence_forbidden' === ( $r['data']['error_code'] ?? '' ), 'tool delete without delete_post is denied' );
 
-echo "\n[5] pending-action resolution re-checks the replayed input\n";
-$payload = array(
-	'kind'        => 'wiki_move',
-	'context'     => array( 'post_id' => 11 ),
-	'apply_input' => array( 'slug' => '11', 'parent' => '20' ),
-);
-wtp_assert( true !== Intelligence_Wiki_Action_Handlers::can_resolve_wiki_edit( $payload, 'accepted', 5 ), 'accepting a move under a non-editable parent is denied' );
-wtp_assert( true === Intelligence_Wiki_Action_Handlers::can_resolve_wiki_edit( $payload, 'rejected', 5 ), 'rejecting it is still allowed' );
-$payload['apply_input']['parent'] = '10';
-wtp_assert( true === Intelligence_Wiki_Action_Handlers::can_resolve_wiki_edit( $payload, 'accepted', 5 ), 'accepting a move under an editable parent is allowed' );
-$payload = array(
-	'kind'        => 'wiki_update',
-	'context'     => array( 'post_id' => 11 ),
-	'apply_input' => array( 'slug' => '11', 'status' => 'publish' ),
-);
-wtp_assert( true !== Intelligence_Wiki_Action_Handlers::can_resolve_wiki_edit( $payload, 'accepted', 5 ), 'accepting a publish without publish_pages is denied' );
-
 echo "\nAll wiki-write-target-permissions checks passed.\n";
