@@ -265,14 +265,45 @@ $run = static function ( string $command ) use ( $environment ): array {
 	return array( proc_close( $process ), $stdout, $stderr );
 };
 
-list( $status, $stdout, $stderr ) = $run( $prefix . ' intelligence search needle --format=json' );
+$assert_actual_wp = static function ( bool $condition, string $message, string $command, int $status, string $stdout, string $stderr ) use ( $assert, $run ): void {
+	if ( ! $condition ) {
+		// Resolve wp in the same shell and environment as the failed subprocess.
+		list( $lookup_status, $wp_path ) = $run( 'command -v wp' );
+		$wp_path = 0 === $lookup_status ? trim( $wp_path ) : '(not found)';
+		$message .= "\nCommand: {$command}\nExit status: {$status}\ncommand -v wp: {$wp_path}";
+		foreach ( array( 'stdout' => $stdout, 'stderr' => $stderr ) as $stream => $output ) {
+			$excerpt   = substr( $output, 0, 4096 );
+			$truncated = strlen( $output ) > 4096 ? "\n[truncated]" : '';
+			$message .= "\n{$stream}:\n{$excerpt}{$truncated}";
+		}
+	}
+	$assert( $condition, $message );
+};
+
+$wp_command = $prefix . ' intelligence search needle --format=json';
+list( $status, $stdout, $stderr ) = $run( $wp_command );
 $actual_pending = json_decode( $stdout, true );
 $actual_command = (string) ( $actual_pending['remote_operation']['follow_up_command'] ?? '' );
-$assert( 0 === $status && str_contains( $actual_command, $runtime_root ) && str_contains( $actual_command, 'intelligence search-status') && str_contains( $actual_command, '--wait=60' ), 'actual WP-CLI search emits the registered status continuation with its nondefault path and drain wait' );
+$assert_actual_wp(
+	0 === $status && str_contains( $actual_command, $runtime_root ) && str_contains( $actual_command, 'intelligence search-status' ) && str_contains( $actual_command, '--wait=60' ),
+	'actual WP-CLI search emits the registered status continuation with its nondefault path and drain wait',
+	$wp_command,
+	$status,
+	$stdout,
+	$stderr
+);
 
-list( $status, $stdout, $stderr ) = $run( $actual_command . ' --format=json' );
+$wp_command = $actual_command . ' --format=json';
+list( $status, $stdout, $stderr ) = $run( $wp_command );
 $actual_status = json_decode( $stdout, true );
-$assert( 0 === $status && 'succeeded' === ( $actual_status['operation']['status'] ?? '' ), 'actual WP-CLI dispatch drains the emitted search-status continuation to settlement' );
+$assert_actual_wp(
+	0 === $status && 'succeeded' === ( $actual_status['operation']['status'] ?? '' ),
+	'actual WP-CLI dispatch drains the emitted search-status continuation to settlement',
+	$wp_command,
+	$status,
+	$stdout,
+	$stderr
+);
 
 // A resumed continuation carries two identities: `id` names the internal
 // workflow run, `continuation` is the opaque token status can resume. Emitting
