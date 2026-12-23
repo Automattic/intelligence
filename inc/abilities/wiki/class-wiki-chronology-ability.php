@@ -546,7 +546,7 @@ class Intelligence_Wiki_Chronology_Ability extends Intelligence_Wiki_Ability_Bas
 
 		while ( $parent_id > 0 ) {
 			$parent = get_post( $parent_id );
-			if ( ! $parent instanceof WP_Post ) {
+			if ( ! $parent instanceof WP_Post || Intelligence_Wiki_Helpers::is_withheld( $parent_id ) ) {
 				break;
 			}
 

@@ -70,7 +70,7 @@ class Intelligence_Wiki_Brain_List_Ability extends Intelligence_Wiki_Ability_Bas
 		$resolved_status = Intelligence_Wiki_Helpers::resolve_query_status( $input );
 		$status          = is_string( $resolved_status ) ? $resolved_status : 'any';
 		static $cache    = array();
-		$cache_key       = ( $include_empty ? '1' : '0' ) . ':' . $status;
+		$cache_key       = ( $include_empty ? '1' : '0' ) . ':' . $status . ':' . implode( ',', Intelligence_Wiki_Public_Read_Policy::principal_user_ids() );
 		if ( isset( $cache[ $cache_key ] ) ) {
 			return $cache[ $cache_key ];
 		}
@@ -184,12 +184,13 @@ class Intelligence_Wiki_Brain_List_Ability extends Intelligence_Wiki_Ability_Bas
 
 		$children = array();
 		$root_ids = array();
+		$hidden   = class_exists( 'Intelligence_Wiki_Private_Access' ) ? array_flip( Intelligence_Wiki_Private_Access::hidden_wiki_post_ids() ) : array();
 		foreach ( $rows as $row ) {
 			$id     = (int) ( $row->ID ?? 0 );
 			$parent = (int) ( $row->post_parent ?? 0 );
 			$name   = (string) ( $row->post_name ?? '' );
 
-			if ( $id <= 0 ) {
+			if ( $id <= 0 || isset( $hidden[ $id ] ) ) {
 				continue;
 			}
 
@@ -235,7 +236,7 @@ class Intelligence_Wiki_Brain_List_Ability extends Intelligence_Wiki_Ability_Bas
 		}
 
 		$post = get_page_by_path( $root, OBJECT, 'wiki' );
-		if ( ! $post instanceof WP_Post ) {
+		if ( ! $post instanceof WP_Post || ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_post_sources( (int) $post->ID ) ) {
 			return null;
 		}
 
@@ -282,7 +283,7 @@ class Intelligence_Wiki_Brain_List_Ability extends Intelligence_Wiki_Ability_Bas
 
 		foreach ( $roots as $root ) {
 			$post = get_page_by_path( $root, OBJECT, 'wiki' );
-			if ( ! $post instanceof WP_Post ) {
+			if ( ! $post instanceof WP_Post || ! Intelligence_Wiki_Public_Read_Policy::can_read_wiki_post_sources( (int) $post->ID ) ) {
 				continue;
 			}
 

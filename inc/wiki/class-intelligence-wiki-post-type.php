@@ -40,6 +40,8 @@ class Intelligence_Wiki_Post_Type {
 	 */
 	public static function register(): void {
 		add_action( 'init', array( __CLASS__, 'register_post_type' ) );
+		add_action( 'rest_api_init', array( __CLASS__, 'register_readers_field' ) );
+		add_filter( 'rest_pre_insert_' . self::POST_TYPE, array( __CLASS__, 'store_rest_readers' ), 10, 2 );
 	}
 
 	/**
@@ -133,5 +135,48 @@ class Intelligence_Wiki_Post_Type {
 		if ( class_exists( 'Intelligence_Wiki_Taxonomies' ) ) {
 			Intelligence_Wiki_Taxonomies::register_taxonomies();
 		}
+	}
+
+	/**
+	 * Expose the reader list on core REST to people who can edit the article.
+	 */
+	public static function register_readers_field(): void {
+		register_rest_field(
+			self::POST_TYPE,
+			'readers',
+			array(
+				'get_callback' => static fn( array $post ): ?array => Intelligence_Wiki_Public_Read_Policy::visible_readers( (int) $post['id'] ),
+				'schema'       => array_merge(
+					Intelligence_Wiki_Public_Read_Policy::readers_schema(),
+					array(
+						'type'    => array( 'object', 'null' ),
+						'context' => array( 'edit' ),
+					)
+				),
+			)
+		);
+	}
+
+	/**
+	 * Store a reader list submitted over core REST with the post itself, so the
+	 * article is never published unlimited first.
+	 *
+	 * @param mixed           $prepared Post data, or an earlier error.
+	 * @param WP_REST_Request $request  Request.
+	 * @return mixed
+	 */
+	public static function store_rest_readers( $prepared, $request ) {
+		if ( ! is_object( $prepared ) || is_wp_error( $prepared ) || ! $request->has_param( 'readers' ) ) {
+			return $prepared;
+		}
+
+		$readers = Intelligence_Wiki_Public_Read_Policy::readers_meta_input( $request->get_param( 'readers' ) );
+		if ( is_wp_error( $readers ) ) {
+			return $readers;
+		}
+
+		/** @var \stdClass $prepared Core REST prepares posts as a plain object. */
+		$prepared->meta_input = array_merge( (array) ( $prepared->meta_input ?? array() ), $readers );
+		return $prepared;
 	}
 }

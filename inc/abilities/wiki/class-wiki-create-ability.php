@@ -58,6 +58,7 @@ class Intelligence_Wiki_Create_Ability extends Intelligence_Wiki_Ability_Base {
 						'type'        => 'string',
 						'description' => 'Optional agent slug whose wiki_default_status config applies when status is omitted.',
 					),
+					'readers'    => Intelligence_Wiki_Public_Read_Policy::readers_schema(),
 				),
 			),
 			'output_schema' => array(
@@ -98,6 +99,7 @@ class Intelligence_Wiki_Create_Ability extends Intelligence_Wiki_Ability_Base {
 						'type'        => 'string',
 						'description' => 'Optional status override.',
 					),
+					'readers' => Intelligence_Wiki_Public_Read_Policy::readers_schema(),
 				),
 				'required'    => array( 'title' ),
 			),
@@ -136,6 +138,14 @@ class Intelligence_Wiki_Create_Ability extends Intelligence_Wiki_Ability_Base {
 			'comment_status' => 'closed',
 			'ping_status'    => 'closed',
 		);
+
+		if ( array_key_exists( 'readers', $input ) ) {
+			$readers = Intelligence_Wiki_Public_Read_Policy::readers_meta_input( $input['readers'] );
+			if ( is_wp_error( $readers ) ) {
+				return Intelligence_Wiki_Mutation_Outcome::from_update_result( $readers );
+			}
+			$post_data['meta_input'] = $readers;
+		}
 
 		// Resolve parent. Slug parents (single-segment OR slash-path)
 		// auto-create missing intermediate nodes as empty stubs. Only

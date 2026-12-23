@@ -92,6 +92,7 @@ namespace DataMachine\Abilities {
 		class PermissionHelper {
 			public static function in_agent_context(): bool { return false; }
 			public static function get_acting_agent_id(): int { return 0; }
+			public static function acting_user_id(): int { return 0; }
 		}
 	}
 }

@@ -123,6 +123,7 @@ namespace {
 	}
 
 	class Intelligence_Wiki_Helpers {
+		public static function is_withheld( int $post_id ): bool { return false; }
 		public static function resolve_create_status( array $input ): string { return 'publish'; }
 		public static function resolve_article_id( string $ref ) { return new WP_Error( 'missing', 'missing' ); }
 		public static function resolve_write_parent( string $ref ) { return 55; }

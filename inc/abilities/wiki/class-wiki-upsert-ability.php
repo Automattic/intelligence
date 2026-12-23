@@ -421,7 +421,10 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 				}
 			}
 
-			$identity_matches = Intelligence_Wiki_Provenance::find_posts_by_generated_identity( $identity );
+			$identity_matches = array_values( array_filter(
+				Intelligence_Wiki_Provenance::find_posts_by_generated_identity( $identity ),
+				static fn( $post_id ): bool => ! Intelligence_Wiki_Helpers::is_withheld( (int) $post_id )
+			) );
 			if ( '' !== $scope_root ) {
 				// In-root matches are reusable. An out-of-root match is only
 				// reusable when its stored identity places it inside this root,
@@ -465,7 +468,7 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 
 		if ( empty( $dm_input['post_id'] ) && class_exists( 'Intelligence_Wiki_Provenance' ) && ! empty( $input['provenance'] ) && is_array( $input['provenance'] ) ) {
 			$existing_id = self::resolve_existing_post_by_provenance( $input['provenance'], '' !== $scope_root ? $scope_root : $root_path );
-			if ( $existing_id > 0 ) {
+			if ( $existing_id > 0 && ! Intelligence_Wiki_Helpers::is_withheld( $existing_id ) ) {
 				$dm_input['post_id'] = $existing_id;
 				unset( $dm_input['slug'] );
 				if ( ! empty( $identity ) ) {
@@ -485,6 +488,10 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 				// the article body — still flag a duplicate. Generic for any
 				// generated wiki page; no source-lane logic.
 				'provenance'  => is_array( $input['provenance'] ?? null ) ? $input['provenance'] : array(),
+			) );
+			$similar = array_values( array_filter(
+				$similar,
+				static fn( array $candidate ): bool => ! Intelligence_Wiki_Helpers::is_withheld( (int) ( $candidate['post_id'] ?? 0 ) )
 			) );
 
 			if ( ! empty( $similar ) ) {
@@ -539,6 +546,14 @@ class Intelligence_Wiki_Upsert_Ability extends Intelligence_Wiki_Ability_Base {
 		// Updates keep the stored status unless the caller asked for one, and
 		// automated writes never make an existing article more visible.
 		$existing = self::existing_write_target( $dm_input, $write_parent_ref );
+		if ( $existing instanceof \WP_Post && Intelligence_Wiki_Helpers::is_withheld( (int) $existing->ID ) ) {
+			$requested = trim( (string) ( $input['slug'] ?? '' ) );
+			return array(
+				'success' => false,
+				'action'  => 'rejected',
+				'message' => Intelligence_Wiki_Post_Path_Resolver::not_found( '' !== $requested ? $requested : (string) $existing->post_name )->get_error_message(),
+			);
+		}
 		if ( $existing instanceof \WP_Post ) {
 			$dm_input['post_id']     = (int) $existing->ID;
 			$dm_input['post_status'] = self::existing_post_status( $input, $existing );

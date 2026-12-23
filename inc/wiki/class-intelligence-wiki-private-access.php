@@ -91,6 +91,8 @@ class Intelligence_Wiki_Private_Access {
 		add_action( 'pre_get_posts', array( __CLASS__, 'filter_main_query' ), 1 );
 		add_action( 'pre_get_posts', array( __CLASS__, 'filter_secondary_query' ), 1 );
 		add_filter( 'the_posts', array( __CLASS__, 'filter_restricted_posts' ), 10, 2 );
+		add_action( 'set_current_user', array( __CLASS__, 'forget_rendered_reader' ) );
+		add_filter( 'wp_count_posts', array( __CLASS__, 'filter_post_counts' ), 10, 2 );
 		add_action( 'wp', array( __CLASS__, 'handle_request' ), 1 );
 		add_filter( 'rest_pre_dispatch', array( __CLASS__, 'filter_rest_dispatch' ), 10, 3 );
 		add_filter( 'rest_request_before_callbacks', array( __CLASS__, 'enter_rest_callbacks' ), 10, 3 );
@@ -116,6 +118,16 @@ class Intelligence_Wiki_Private_Access {
 		self::$term_stats       = null;
 		self::$hidden_post_ids  = array();
 		self::$term_write_depth = 0;
+	}
+
+	/**
+	 * Drop the template's request-local page lists when the current user
+	 * changes, because they hold what the previous reader may see.
+	 */
+	public static function forget_rendered_reader(): void {
+		if ( class_exists( 'Intelligence_Wiki_Template' ) ) {
+			Intelligence_Wiki_Template::reset_render_cache();
+		}
 	}
 
 	/**
@@ -316,6 +328,11 @@ class Intelligence_Wiki_Private_Access {
 	 * @param WP_Query $query Query.
 	 */
 	public static function filter_main_query( $query ): void {
+		// Leave limited articles out in SQL, so totals and pages do not count them.
+		if ( $query->is_main_query() && ! $query->is_singular() && ! self::is_trusted_context() ) {
+			self::exclude_posts( $query, self::hidden_limited_post_ids() );
+		}
+
 		// query_targets_wiki() includes wiki taxonomy archives and term queries.
 		if ( is_admin() || ! $query->is_main_query() || ! self::query_targets_wiki( $query ) ) {
 			return;
@@ -386,7 +403,16 @@ class Intelligence_Wiki_Private_Access {
 			return;
 		}
 
-		$hidden = self::hidden_wiki_post_ids();
+		self::exclude_posts( $query, self::hidden_wiki_post_ids() );
+	}
+
+	/**
+	 * Leave posts out of a query.
+	 *
+	 * @param WP_Query $query  Query.
+	 * @param int[]    $hidden Post IDs to leave out.
+	 */
+	private static function exclude_posts( $query, array $hidden ): void {
 		if ( empty( $hidden ) ) {
 			return;
 		}
@@ -580,6 +606,40 @@ class Intelligence_Wiki_Private_Access {
 	}
 
 	/**
+	 * Point REST parameters naming an article its reader list withholds at an ID
+	 * that cannot exist, so core answers exactly as it does for a missing post.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @param mixed           $handler Matched handler.
+	 */
+	private static function mask_withheld_articles( $request, $handler ): void {
+		$controller = is_array( $handler ) && isset( $handler['callback'] ) && is_array( $handler['callback'] ) ? ( $handler['callback'][0] ?? null ) : null;
+		if ( self::route_is_wiki( (string) $request->get_route(), self::rest_route_prefix() ) ) {
+			$keys = array( 'id', 'parent' );
+		} elseif ( $controller instanceof WP_REST_Terms_Controller || $controller instanceof WP_REST_Comments_Controller ) {
+			$keys = array( 'post' );
+		} elseif ( $controller instanceof WP_REST_Block_Renderer_Controller ) {
+			$keys = array( 'post_id' );
+		} else {
+			return;
+		}
+
+		foreach ( $keys as $key ) {
+			$value  = $request->get_param( $key );
+			$masked = array_map(
+				static function ( $id ) {
+					$post = is_numeric( $id ) && (int) $id > 0 ? get_post( (int) $id ) : null;
+					return $post instanceof WP_Post && Intelligence_Wiki_Post_Type::POST_TYPE === $post->post_type && Intelligence_Wiki_Public_Read_Policy::withholds_article( (int) $post->ID ) ? PHP_INT_MAX : $id;
+				},
+				(array) $value
+			);
+			if ( (array) $value !== $masked ) {
+				$request->set_param( $key, is_array( $value ) ? $masked : $masked[0] );
+			}
+		}
+	}
+
+	/**
 	 * Refuse core REST routes for the private wiki post type.
 	 *
 	 * Early check on the requested route. The authoritative check runs on the
@@ -610,7 +670,9 @@ class Intelligence_Wiki_Private_Access {
 			return self::wiki_forbidden_error();
 		}
 
-		if ( preg_match( '#^' . preg_quote( $prefix, '#' ) . '/(\d+)(?:/|$)#i', $route, $matches ) && ! self::can_view_post( get_post( (int) $matches[1] ) ) ) {
+		if ( preg_match( '#^' . preg_quote( $prefix, '#' ) . '/(\d+)(?:/|$)#i', $route, $matches )
+			&& ! Intelligence_Wiki_Public_Read_Policy::withholds_article( (int) $matches[1] ) // Core answers not found; see mask_withheld_articles().
+			&& ! self::can_view_post( get_post( (int) $matches[1] ) ) ) {
 			return self::wiki_page_forbidden_error();
 		}
 
@@ -711,9 +773,10 @@ class Intelligence_Wiki_Private_Access {
 	}
 
 	/**
-	 * Track entry into core term REST write callbacks, so the duplicate checks
-	 * of term writes keep seeing every term. Every other REST callback
-	 * (including term reads, search, and block rendering) is filtered.
+	 * Mask withheld articles before core checks permissions, and track entry
+	 * into core term REST write callbacks, so the duplicate checks of term
+	 * writes keep seeing every term. Every other REST callback (including term
+	 * reads, search, and block rendering) is filtered.
 	 *
 	 * @param mixed $response Response so far.
 	 * @param mixed $handler  Matched handler.
@@ -721,6 +784,10 @@ class Intelligence_Wiki_Private_Access {
 	 * @return mixed
 	 */
 	public static function enter_rest_callbacks( $response, $handler = array(), $request = null ) {
+		if ( $request instanceof WP_REST_Request && ! self::should_block() ) {
+			self::mask_withheld_articles( $request, $handler );
+		}
+
 		if ( self::handler_is_terms_controller( $handler ) && ! self::is_read_method( $request ) ) {
 			++self::$term_write_depth;
 		}
@@ -922,6 +989,69 @@ class Intelligence_Wiki_Private_Access {
 	}
 
 	/**
+	 * Wiki post IDs limited to readers the current principal is not among.
+	 * Decided afresh on every call.
+	 *
+	 * @return int[]
+	 */
+	private static function hidden_limited_post_ids(): array {
+		global $wpdb;
+
+		if ( ! $wpdb instanceof wpdb ) {
+			return array();
+		}
+
+		$limited = $wpdb->get_col(
+			$wpdb->prepare(
+				// @phpstan-ignore-next-line Core table names are interpolated; every value is a placeholder.
+				"SELECT DISTINCT p.ID FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID WHERE p.post_type = %s AND m.meta_key = %s AND m.meta_value <> ''",
+				Intelligence_Wiki_Post_Type::POST_TYPE,
+				Intelligence_Wiki_Public_Read_Policy::META_READERS
+			)
+		);
+
+		return array_values(
+			array_filter(
+				array_map( 'intval', (array) $limited ),
+				static fn( int $id ): bool => ! Intelligence_Wiki_Public_Read_Policy::can_read_limited_article( $id )
+			)
+		);
+	}
+
+	/**
+	 * Leave limited articles out of wiki post counts.
+	 *
+	 * @param mixed  $counts Post counts keyed by status.
+	 * @param string $type   Post type.
+	 * @return mixed
+	 */
+	public static function filter_post_counts( $counts, $type = '' ) {
+		if ( ! is_object( $counts ) || Intelligence_Wiki_Post_Type::POST_TYPE !== $type || self::is_trusted_context() ) {
+			return $counts;
+		}
+
+		$counts = clone $counts;
+		foreach ( self::hidden_limited_post_ids() as $post_id ) {
+			$status = (string) get_post_status( $post_id );
+			if ( isset( $counts->$status ) ) {
+				$counts->$status = max( 0, (int) $counts->$status - 1 );
+			}
+		}
+
+		return $counts;
+	}
+
+	/**
+	 * Wiki post IDs the current principal may not read because of a reader
+	 * list, or because of the sources of a published page.
+	 *
+	 * @return int[]
+	 */
+	public static function hidden_wiki_post_ids(): array {
+		return array_values( array_unique( array_merge( self::hidden_source_post_ids(), self::hidden_limited_post_ids() ) ) );
+	}
+
+	/**
 	 * Published wiki post IDs whose sources the current principal may not read.
 	 *
 	 * Only pages whose provenance mentions a restricted visibility label are
@@ -929,7 +1059,7 @@ class Intelligence_Wiki_Private_Access {
 	 *
 	 * @return int[]
 	 */
-	public static function hidden_wiki_post_ids(): array {
+	private static function hidden_source_post_ids(): array {
 		global $wpdb;
 
 		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;

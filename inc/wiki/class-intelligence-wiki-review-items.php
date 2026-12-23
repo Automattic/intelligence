@@ -59,7 +59,7 @@ class Intelligence_Wiki_Review_Items {
 				);
 			}
 
-			$rows            = isset( $result['actions'] ) && is_array( $result['actions'] ) ? $result['actions'] : array();
+			$rows            = array_filter( isset( $result['actions'] ) && is_array( $result['actions'] ) ? $result['actions'] : array(), array( __CLASS__, 'is_reviewable' ) );
 			$counts[ $kind ] = count( $rows );
 			foreach ( $rows as $row ) {
 				$item = self::from_pending_action_row( (array) $row );
@@ -356,6 +356,37 @@ class Intelligence_Wiki_Review_Items {
 			),
 			static fn( array $value ): bool => ! empty( $value )
 		);
+	}
+
+	/**
+	 * Whether the current principal may read every article a pending action
+	 * touches or compares against, as far as reader lists go.
+	 *
+	 * @param mixed $row Raw PendingAction row.
+	 */
+	private static function is_reviewable( $row ): bool {
+		$row = (array) $row;
+		$ids = array();
+		foreach ( array( 'apply_input', 'preview_data', 'context' ) as $key ) {
+			$data = (array) ( $row[ $key ] ?? array() );
+			array_walk_recursive(
+				$data,
+				static function ( $value, $name ) use ( &$ids ): void {
+					if ( is_numeric( $value ) && in_array( $name, array( 'post_id', 'parent_id', 'page_id' ), true ) ) {
+						$ids[] = (int) $value;
+					}
+				}
+			);
+		}
+		$ids = array_merge( $ids, array_map( 'intval', (array) ( $row['apply_input']['member_post_ids'] ?? array() ) ) );
+
+		foreach ( array_unique( $ids ) as $post_id ) {
+			if ( Intelligence_Wiki_Public_Read_Policy::withholds_article( $post_id ) ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	private static function rollback_notes( string $kind, array $apply_input ): string {
