@@ -25,6 +25,10 @@ on:
         description: 'Preview the release without making changes'
         type: boolean
         default: false
+      bump:
+        description: 'Explicit bump: major, minor, patch or X.Y.Z. Breaking changes are not released until this is set.'
+        type: string
+        default: ''
 
 concurrency:
   group: release
@@ -45,6 +49,7 @@ jobs:
     uses: Extra-Chill/homeboy-action/.github/workflows/release.yml@f703ee36a8cfbe77cf94ece5cb02a05c04f2ec94 # v2.29.3
     with:
       dry-run: ${{ inputs.dry-run || false }}
+      args: ${{ inputs.bump && format('--bump {0} --force-lower-bump', inputs.bump) || '' }}
       action-ref: f703ee36a8cfbe77cf94ece5cb02a05c04f2ec94
     # Only the credentials the release workflow uses for this repository.
     secrets:

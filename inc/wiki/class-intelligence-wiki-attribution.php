@@ -233,13 +233,11 @@ final class Intelligence_Wiki_Attribution {
 	 * @return array{slug:string,label:string}|null Null when no bot is acting.
 	 */
 	private static function acting_bot(): ?array {
-		$principal  = null;
-		$dispatcher = array( 'AgentsAPI\AI\Abilities\WP_Agent_Ability_Dispatcher', 'current_model_principal' );
+		$principal = null;
 
 		try {
-			// Older Agents API releases have no model principal.
-			if ( is_callable( $dispatcher ) ) {
-				$principal = call_user_func( $dispatcher );
+			if ( class_exists( \AgentsAPI\AI\Abilities\WP_Agent_Ability_Dispatcher::class ) ) {
+				$principal = \AgentsAPI\AI\Abilities\WP_Agent_Ability_Dispatcher::current_model_principal();
 			}
 			if ( null === $principal && class_exists( 'WP_Agent_Access' ) ) {
 				$principal = WP_Agent_Access::get_current_principal();
@@ -249,7 +247,7 @@ final class Intelligence_Wiki_Attribution {
 			return null;
 		}
 
-		$slug = is_object( $principal ) ? trim( (string) ( $principal->effective_agent_id ?? '' ) ) : '';
+		$slug = null !== $principal ? trim( $principal->effective_agent_id ) : '';
 		if ( '' === $slug || in_array( $slug, self::NO_AGENT_IDS, true ) ) {
 			return null;
 		}
