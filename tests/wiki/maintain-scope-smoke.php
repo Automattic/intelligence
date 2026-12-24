@@ -216,34 +216,6 @@ namespace {
 	}
 
 	function wp_get_ability( string $name ) {
-		if ( 'datamachine/list-pending-actions' === $name ) {
-			return new class() {
-				public function execute( array $filters ): array {
-					$GLOBALS['intel_pending_action_filters'][] = $filters;
-
-					$rows = array();
-					foreach ( (array) ( $GLOBALS['intel_pending_actions'] ?? array() ) as $row ) {
-						if ( isset( $filters['status'] ) && $filters['status'] !== ( $row['status'] ?? '' ) ) {
-							continue;
-						}
-						if ( isset( $filters['kind'] ) && $filters['kind'] !== ( $row['kind'] ?? '' ) ) {
-							continue;
-						}
-						if ( isset( $filters['context']['root'] ) && $filters['context']['root'] !== ( $row['context']['root'] ?? '' ) ) {
-							continue;
-						}
-
-						$rows[] = $row;
-						if ( count( $rows ) >= (int) ( $filters['limit'] ?? 50 ) ) {
-							break;
-						}
-					}
-
-					return array( 'success' => true, 'actions' => $rows );
-				}
-			};
-		}
-
 		if ( 'datamachine/get-orphaned-posts' === $name ) {
 			return new class() {
 				public function execute( array $args ): array {
@@ -323,6 +295,8 @@ namespace {
 		define( 'DATAMACHINE_VERSION', 'test' );
 	}
 	require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-runtime-capabilities.php';
+	require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-pending-actions.php';
+	require_once dirname( __DIR__ ) . '/_pending-actions-list.php';
 	require_once dirname( __DIR__, 2 ) . '/inc/wiki/class-intelligence-wiki-health-analyzer.php';
 	require_once dirname( __DIR__, 2 ) . '/inc/wiki/class-intelligence-wiki-maintain-task.php';
 
@@ -355,7 +329,6 @@ namespace {
 		$GLOBALS['intel_processed_stale']   = array();
 		$GLOBALS['intel_marked_processed']  = array();
 		$GLOBALS['intel_pending_actions']   = array();
-		$GLOBALS['intel_pending_action_filters'] = array();
 		$GLOBALS['intel_request_builder_calls']  = array();
 		// @phpstan-ignore-next-line Smoke stub shadows the production class in this file.
 		\DataMachine\Engine\Tasks\TaskScheduler::$last_batch = array();
@@ -461,23 +434,23 @@ namespace {
 			'kind'           => 'intelligence_wiki_generated_page_decision',
 			'summary'        => 'Review generated WooCommerce page',
 			'status'         => 'pending',
-			'created_at_iso' => '2026-04-28T00:00:00+00:00',
-			'context'        => array( 'root' => 'woocommerce', 'canonical_source_id' => 'source-1' ),
+			'created_at'     => '2026-04-28T00:00:00+00:00',
+			'metadata'       => array( 'datamachine' => array( 'context' => array( 'root' => 'woocommerce', 'canonical_source_id' => 'source-1' ) ) ),
 		),
 		array(
 			'action_id'      => 'act_graph',
 			'kind'           => 'wiki_graph_exception',
 			'summary'        => 'Stage wiki graph exception',
 			'status'         => 'pending',
-			'created_at_iso' => '2026-04-28T00:00:00+00:00',
-			'context'        => array( 'root' => 'woocommerce', 'page_id' => 13, 'predicate' => 'depends-on' ),
+			'created_at'     => '2026-04-28T00:00:00+00:00',
+			'metadata'       => array( 'datamachine' => array( 'context' => array( 'root' => 'woocommerce', 'page_id' => 13, 'predicate' => 'depends-on' ) ) ),
 		),
 		array(
 			'action_id' => 'act_other_root',
 			'kind'      => 'wiki_graph_exception',
 			'summary'   => 'Other root graph exception',
 			'status'    => 'pending',
-			'context'   => array( 'root' => 'acme' ),
+			'metadata'  => array( 'datamachine' => array( 'context' => array( 'root' => 'acme' ) ) ),
 		),
 	);
 	$task = new Intelligence_Wiki_Maintain_Task();

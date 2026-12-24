@@ -616,15 +616,15 @@ class Intelligence_Wiki_Maintain_Task extends SystemTask {
 	 * @return array<string,mixed>
 	 */
 	private function collectPendingDecisionsForScope( array $scope, int $limit ): array {
-		$root         = trim( (string) ( $scope['root_path'] ?? '' ), "/ \t\n\r\0\x0B" );
-		$list_ability = function_exists( 'wp_get_ability' ) ? wp_get_ability( 'datamachine/list-pending-actions' ) : null;
-		if ( '' === $root || ! is_object( $list_ability ) ) {
-			return array(
-				'available' => false,
-				'root'      => $root,
-				'kinds'     => array_fill_keys( self::MAINTAINER_PENDING_DECISION_KINDS, 0 ),
-				'actions'   => array(),
-			);
+		$root        = trim( (string) ( $scope['root_path'] ?? '' ), "/ \t\n\r\0\x0B" );
+		$unavailable = array(
+			'available' => false,
+			'root'      => $root,
+			'kinds'     => array_fill_keys( self::MAINTAINER_PENDING_DECISION_KINDS, 0 ),
+			'actions'   => array(),
+		);
+		if ( '' === $root ) {
+			return $unavailable;
 		}
 
 		$limit   = max( 1, min( 50, $limit ) );
@@ -632,13 +632,10 @@ class Intelligence_Wiki_Maintain_Task extends SystemTask {
 		$kinds   = array_fill_keys( self::MAINTAINER_PENDING_DECISION_KINDS, 0 );
 
 		foreach ( self::MAINTAINER_PENDING_DECISION_KINDS as $kind ) {
-			$result         = $list_ability->execute( array(
-				'status'  => 'pending',
-				'kind'    => $kind,
-				'context' => array( 'root' => $root ),
-				'limit'   => $limit,
-			) );
-			$rows           = isset( $result['actions'] ) && is_array( $result['actions'] ) ? $result['actions'] : array();
+			$rows = Intelligence_Pending_Actions::list_for_root( $kind, $root, $limit );
+			if ( is_wp_error( $rows ) ) {
+				return $unavailable;
+			}
 			$kinds[ $kind ] = count( $rows );
 
 			foreach ( $rows as $row ) {
@@ -647,7 +644,7 @@ class Intelligence_Wiki_Maintain_Task extends SystemTask {
 					'action_id'      => (string) ( $row['action_id'] ?? '' ),
 					'kind'           => (string) ( $row['kind'] ?? '' ),
 					'summary'        => (string) ( $row['summary'] ?? '' ),
-					'created_at_iso' => (string) ( $row['created_at_iso'] ?? '' ),
+					'created_at_iso' => (string) ( $row['created_at'] ?? '' ),
 					'context'        => array_filter(
 						array(
 							'root'                => (string) ( $context['root'] ?? '' ),

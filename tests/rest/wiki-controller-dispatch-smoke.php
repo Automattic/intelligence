@@ -91,28 +91,6 @@ if ( ! function_exists( 'register_rest_route' ) ) {
 if ( ! function_exists( 'wp_get_ability' ) ) {
 	function wp_get_ability( string $name ) {
 		$GLOBALS['__ability_requests'][] = $name;
-		if ( 'datamachine/list-pending-actions' === $name ) {
-			return new class() {
-				public function execute( array $filters ): array {
-					$GLOBALS['__pending_action_filters'][] = $filters;
-					$rows = array();
-					foreach ( (array) ( $GLOBALS['__pending_actions'] ?? array() ) as $row ) {
-						if ( isset( $filters['status'] ) && $filters['status'] !== ( $row['status'] ?? '' ) ) {
-							continue;
-						}
-						if ( isset( $filters['kind'] ) && $filters['kind'] !== ( $row['kind'] ?? '' ) ) {
-							continue;
-						}
-						if ( isset( $filters['context']['root'] ) && $filters['context']['root'] !== ( $row['context']['root'] ?? '' ) ) {
-							continue;
-						}
-						$rows[] = $row;
-					}
-					return array( 'success' => true, 'actions' => $rows );
-				}
-			};
-		}
-
 		if ( 'agents/resolve-pending-action' === $name ) {
 			return new class() {
 				public function execute( array $input ) {
@@ -252,6 +230,8 @@ if ( ! class_exists( 'Intelligence_Wiki_Move_Batch_Ability' ) ) {
 }
 
 require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-capabilities.php';
+require_once dirname( __DIR__, 2 ) . '/inc/class-intelligence-pending-actions.php';
+require_once dirname( __DIR__ ) . '/_pending-actions-list.php';
 require_once dirname( __DIR__, 2 ) . '/inc/api/class-intelligence-rest-wiki-controller.php';
 
 intel_assert( class_exists( 'Intelligence_Wiki_Public_Read_Policy' ), 'REST controller loads shared public read policy' );
@@ -447,15 +427,14 @@ intel_assert( 'acme' === ( $call['input']['root'] ?? null ), 'root graph root fo
 intel_assert( 11 === ( $call['input']['limit'] ?? null ), 'root graph limit forwarded' );
 
 // -------------------------------------------------------------------------
-echo "\n[10c] GET /wiki/review-items → normalized Data Machine PendingAction queue\n";
-$GLOBALS['__pending_action_filters'] = array();
-$GLOBALS['__pending_actions']        = array(
+echo "\n[10c] GET /wiki/review-items → normalized pending action queue\n";
+$GLOBALS['intel_pending_actions'] = array(
 	array(
 		'action_id'      => 'act_generated_page_review',
 		'kind'           => 'intelligence_wiki_generated_page_decision',
 		'status'         => 'pending',
 		'summary'        => 'Review generated wiki page "Editor Bug Reporting" before create.',
-		'created_at_iso' => '2026-06-06T00:00:00Z',
+		'created_at'     => '2026-06-06T00:00:00Z',
 		'apply_input'    => array(
 			'input'    => array(
 				'title'      => 'Editor Bug Reporting',
@@ -467,16 +446,16 @@ $GLOBALS['__pending_actions']        = array(
 				'source_hash'         => 'abc123',
 			),
 		),
-		'preview_data'   => array(
+		'preview'        => array(
 			'diffType'      => 'create-or-merge-review',
 			'summary'       => 'Review generated page.',
 			'generatedPage' => array( 'title' => 'Editor Bug Reporting' ),
 			'candidates'    => array( array( 'post_id' => 72, 'title' => 'Editor Bug Reporting' ) ),
 		),
-		'context'        => array(
+		'metadata'       => array( 'datamachine' => array( 'context' => array(
 			'root'                => 'knowledge-base',
 			'canonical_source_id' => 'docs:source',
-		),
+		) ) ),
 	),
 	array(
 		'action_id'    => 'act_graph_exception',
@@ -492,7 +471,7 @@ $GLOBALS['__pending_actions']        = array(
 				),
 			),
 		),
-		'preview_data' => array(
+		'preview'      => array(
 			'type'      => 'wiki_graph_exception',
 			'candidate' => array(
 				'relations' => array(
@@ -500,13 +479,13 @@ $GLOBALS['__pending_actions']        = array(
 				),
 			),
 		),
-		'context'      => array( 'root' => 'knowledge-base', 'page_id' => 42 ),
+		'metadata'     => array( 'datamachine' => array( 'context' => array( 'root' => 'knowledge-base', 'page_id' => 42 ) ) ),
 	),
 	array(
 		'action_id' => 'act_other_root',
 		'kind'      => 'wiki_graph_exception',
 		'status'    => 'pending',
-		'context'   => array( 'root' => 'other-root' ),
+		'metadata'  => array( 'datamachine' => array( 'context' => array( 'root' => 'other-root' ) ) ),
 	),
 );
 $response = Intelligence_Rest_Wiki_Controller::list_review_items( new WP_REST_Request( array( 'root' => 'knowledge-base', 'limit' => 10 ) ) );

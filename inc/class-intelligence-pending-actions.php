@@ -89,6 +89,56 @@ final class Intelligence_Pending_Actions {
 	}
 
 	/**
+	 * List undecided actions of one kind for a wiki root that the current user may see, newest first.
+	 *
+	 * @param string $kind  Action kind.
+	 * @param string $root  Wiki root path.
+	 * @param int    $limit Maximum number of actions.
+	 * @return array<int,array<string,mixed>>|\WP_Error Actions, with `context` and `preview_data` filled in.
+	 */
+	public static function list_for_root( string $kind, string $root, int $limit ) {
+		if ( ! function_exists( 'AgentsAPI\AI\Approvals\agents_list_pending_actions' ) ) {
+			return new \WP_Error( 'intelligence_pending_actions_unavailable', self::UNAVAILABLE );
+		}
+
+		$found = array();
+		$page  = 200;
+		for ( $offset = 0; ; $offset += $page ) {
+			$result = \AgentsAPI\AI\Approvals\agents_list_pending_actions(
+				array(
+					'filters' => array(
+						'kind'   => $kind,
+						'status' => 'pending',
+						'limit'  => $page,
+						'offset' => $offset,
+					),
+				)
+			);
+			if ( is_wp_error( $result ) ) {
+				return $result;
+			}
+
+			// The store can't filter by root, so read on until enough match.
+			foreach ( $result['actions'] as $action ) {
+				$context = $action['metadata']['datamachine']['context'] ?? array();
+				if ( ! is_array( $context ) || trim( (string) ( $context['root'] ?? '' ), '/ ' ) !== $root ) {
+					continue;
+				}
+				$action['context']      = $context;
+				$action['preview_data'] = is_array( $action['preview'] ?? null ) ? $action['preview'] : array();
+				$found[]                = $action;
+				if ( count( $found ) >= $limit ) {
+					return $found;
+				}
+			}
+
+			if ( count( $result['actions'] ) < $page ) {
+				return $found;
+			}
+		}
+	}
+
+	/**
 	 * Read the context an action was staged with.
 	 *
 	 * @param WP_Agent_Pending_Action $action Action.
