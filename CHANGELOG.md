@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.0.1] - 2026-12-24
+
+### Fixed
+- list review items from the Agents API store
+
 ## [2.0.0] - 2026-12-24
 
 ### Changed
