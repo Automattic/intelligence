@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.0.0] - 2026-12-24
+
+### Changed
+- decide staged wiki changes through the Agents API store and resolver
+
 ## [1.6.0] - 2026-12-23
 
 ### Added
