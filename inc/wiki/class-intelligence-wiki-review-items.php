@@ -1,6 +1,6 @@
 <?php
 /**
- * Wiki review item contracts backed by Data Machine PendingActions.
+ * Wiki review item contracts backed by Agents API pending actions.
  *
  * @package Intelligence\Wiki
  */
@@ -35,31 +35,15 @@ class Intelligence_Wiki_Review_Items {
 			return new \WP_Error( 'intelligence_missing_wiki_root', __( 'A wiki root is required.', 'intelligence' ) );
 		}
 
-		$list_ability = self::pending_action_ability( 'datamachine/list-pending-actions' );
-		if ( $list_ability instanceof \WP_Error ) {
-			return $list_ability;
-		}
-
 		$items  = array();
 		$counts = array_fill_keys( self::REVIEW_KINDS, 0 );
 		foreach ( self::REVIEW_KINDS as $kind ) {
-			$result = $list_ability->execute(
-				array(
-					'status'  => 'pending',
-					'kind'    => $kind,
-					'context' => array( 'root' => $root ),
-					'limit'   => $limit,
-				)
-			);
-
-			if ( empty( $result['success'] ) ) {
-				return new \WP_Error(
-					'intelligence_pending_action_list_failed',
-					(string) ( $result['message'] ?? __( 'Data Machine could not list pending actions.', 'intelligence' ) )
-				);
+			$rows = Intelligence_Pending_Actions::list_for_root( $kind, $root, $limit );
+			if ( is_wp_error( $rows ) ) {
+				return $rows;
 			}
 
-			$rows            = array_filter( isset( $result['actions'] ) && is_array( $result['actions'] ) ? $result['actions'] : array(), array( __CLASS__, 'is_reviewable' ) );
+			$rows            = array_filter( $rows, array( __CLASS__, 'is_reviewable' ) );
 			$counts[ $kind ] = count( $rows );
 			foreach ( $rows as $row ) {
 				$item = self::from_pending_action_row( (array) $row );
@@ -182,7 +166,7 @@ class Intelligence_Wiki_Review_Items {
 	}
 
 	/**
-	 * Project one Data Machine PendingAction row into the wiki review contract.
+	 * Project one pending action row into the wiki review contract.
 	 *
 	 * @param array $row Raw PendingAction row.
 	 * @return array|null
@@ -213,7 +197,7 @@ class Intelligence_Wiki_Review_Items {
 			'affected'         => self::affected( $apply_input, $preview_data, $context ),
 			'rollback_notes'   => self::rollback_notes( $kind, $apply_input ),
 			'reviewer_actions' => array( 'accept', 'reject', 'keep_pending' ),
-			'created_at'       => (string) ( $row['created_at_iso'] ?? $row['created_at'] ?? '' ),
+			'created_at'       => (string) ( $row['created_at'] ?? '' ),
 			'summary'          => (string) ( $row['summary'] ?? $preview_data['summary'] ?? '' ),
 			'preview'          => self::safe_preview( $preview_data ),
 		);
