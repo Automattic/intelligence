@@ -53,18 +53,54 @@ add_filter(
 );
 
 /**
+ * Whether this site has wiki work for the recurring tasks to do.
+ *
+ * Brains count without any pages: refill is what fills an empty wiki.
+ *
+ * @return bool
+ */
+function intelligence_wiki_in_use(): bool {
+	global $wpdb;
+
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- One indexed row; Data Machine reads schedules once per request.
+	$has_article = $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = %s AND post_status NOT IN ( 'auto-draft', 'trash' ) LIMIT 1", 'wiki' ) );
+	if ( null !== $has_article ) {
+		return true;
+	}
+
+	if ( ! class_exists( 'Intelligence_Wiki_Brains' ) ) {
+		require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-wiki-brains.php';
+	}
+	$has_brain = array() !== Intelligence_Wiki_Brains::all();
+
+	// Schedules load early on `init`. Drop the definitions cached by this check
+	// so brains registered later in the request are still found.
+	if ( function_exists( 'intelligence_bundled_wiki_brain_definitions' ) ) {
+		intelligence_bundled_wiki_brain_definitions( true );
+		intelligence_installed_wiki_brain_definitions( true );
+	}
+
+	return $has_brain;
+}
+
+/**
  * Register recurring wiki SystemTask schedules with Data Machine.
+ *
+ * They default to off while the site has no wiki articles and no brains. The
+ * `*_enabled` settings override that default either way.
  *
  * @since 1.0.0
  */
 add_filter(
 	'datamachine_recurring_schedules',
 	static function ( array $schedules ): array {
+		$in_use = intelligence_wiki_in_use();
+
 		$schedules['wiki_brain_refill'] = array(
 			'task_type'          => 'wiki_brain_refill',
 			'interval'           => 'every_5_minutes',
 			'enabled_setting'    => 'wiki_brain_refill_enabled',
-			'default_enabled'    => true,
+			'default_enabled'    => $in_use,
 			'label'              => 'Global wiki brain refill tick',
 			'task_params'        => array(
 				'root'            => 'all',
@@ -79,7 +115,7 @@ add_filter(
 			'task_type'          => 'wiki_graph_maintain',
 			'interval'           => 'every_5_minutes',
 			'enabled_setting'    => 'wiki_graph_maintain_enabled',
-			'default_enabled'    => true,
+			'default_enabled'    => $in_use,
 			'label'              => 'Global wiki graph maintenance tick',
 			'task_params'        => array(
 				'limit'           => 500,
@@ -96,7 +132,7 @@ add_filter(
 			'task_type'          => 'wiki_generated_page_decision',
 			'interval'           => 'every_5_minutes',
 			'enabled_setting'    => 'wiki_generated_page_decision_enabled',
-			'default_enabled'    => true,
+			'default_enabled'    => $in_use,
 			'label'              => 'Generated wiki page decision tick',
 			'task_params'        => array(
 				'limit' => 200,
@@ -110,7 +146,7 @@ add_filter(
 			'task_type'          => 'wiki_timeline_materialize',
 			'interval'           => 'daily',
 			'enabled_setting'    => 'wiki_timeline_materialize_enabled',
-			'default_enabled'    => true,
+			'default_enabled'    => $in_use,
 			'label'              => 'Wiki timeline materialization tick',
 			'task_params'        => array(
 				'root'  => 'all',

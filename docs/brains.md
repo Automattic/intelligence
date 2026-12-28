@@ -194,6 +194,8 @@ wp intelligence wiki graph analytics --root=acme
 
 Other system tasks registered by Intelligence: `wiki_graph_maintain`, `wiki_source_refresh`, `wiki_generated_page_decision`, and `wiki_timeline_materialize`.
 
+The recurring tasks (`wiki_brain_refill`, `wiki_graph_maintain`, `wiki_generated_page_decision` and `wiki_timeline_materialize`) are off by default while the site has no wiki articles and no brains, and start once either exists. A brain added in code must be registered before `init` priority 5 to count. Each task's `<task>_enabled` Data Machine setting overrides the default.
+
 ## Review queue
 
 Maintenance and graph extraction stage risky changes as pending actions in the Agents API store. Frontends review them through Intelligence's REST contract instead of calling Data Machine or Agents API directly:
