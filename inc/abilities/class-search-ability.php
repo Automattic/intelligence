@@ -256,6 +256,11 @@ class Intelligence_SearchAbility {
 					'meta'                => array(
 						'show_in_rest' => true,
 						'mcp'          => array( 'public' => true ),
+						'annotations'  => array(
+							'readonly'    => true,
+							'destructive' => false,
+							'idempotent'  => true,
+						),
 					),
 				)
 			);

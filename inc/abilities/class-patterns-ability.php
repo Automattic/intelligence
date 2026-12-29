@@ -66,7 +66,7 @@ class Intelligence_Patterns_Ability {
 					'output_schema'       => self::output_schema(),
 					'execute_callback'    => array( self::class, 'execute' ),
 					'permission_callback' => array( Intelligence_Capabilities::class, 'can_read' ),
-					'meta'                => array( 'show_in_rest' => true, 'mcp' => array( 'public' => true ) ),
+					'meta'                => array( 'show_in_rest' => true, 'mcp' => array( 'public' => true ), 'annotations' => array( 'readonly' => true, 'destructive' => false, 'idempotent' => true ) ),
 				)
 			);
 		};
