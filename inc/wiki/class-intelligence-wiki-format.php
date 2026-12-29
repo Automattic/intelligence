@@ -7,7 +7,7 @@
  * `$post->post_content` directly) reads markdown without conversion.
  * Intelligence only declares the wiki storage policy and calls Data
  * Machine's content-format boundary helpers. Data Machine owns the
- * generic conversion substrate, including its bundled BFB copy.
+ * generic conversion substrate, including its bundled Blocks Engine.
  *
  * Two write paths reach `wp_posts` for the wiki CPT:
  *
@@ -18,7 +18,7 @@
  *   2. The block editor saves blocks. `convert_blocks_to_markdown_on_insert`
  *      runs at p20 and routes block-markup wiki writes through Data
  *      Machine's `ContentFormat::blocksToStored()` helper, so storage
- *      still lands as markdown without Intelligence depending on BFB.
+ *      still lands as markdown without Intelligence depending on a converter.
  *
  * Render direction (the_content + REST):
  *   - On MDI-managed sites, MDI's `the_content` (p1) and REST prepare
@@ -508,7 +508,7 @@ class Intelligence_Wiki_Format {
 	 * REST render: markdown → HTML in the wiki REST response.
 	 *
 	 * The block editor pulls `content.raw` for the editing surface. We
-	 * provide HTML at priority 5 so the DM/BFB substrate can materialize
+	 * provide HTML at priority 5 so the Data Machine can materialize
 	 * blocks for the editor. On MDI-managed sites MDI's
 	 * post-type-agnostic version of this filter has already run and
 	 * the markdown indicators below won't match — this becomes a
