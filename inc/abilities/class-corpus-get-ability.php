@@ -47,16 +47,18 @@ class Intelligence_Corpus_Get_Ability {
 			'method'      => 'handle_tool_call',
 			'description' => 'Inspect one configured retrievable corpus.',
 			'parameters'  => array(
-				'slug'       => array(
-					'type'        => 'string',
-					'required'    => true,
-					'description' => 'Corpus slug.',
+				'type'       => 'object',
+				'properties' => array(
+					'slug'       => array(
+						'type'        => 'string',
+						'description' => 'Corpus slug.',
+					),
+					'agent_slug' => array(
+						'type'        => 'string',
+						'description' => 'Agent slug. Auto-resolved if not specified.',
+					),
 				),
-				'agent_slug' => array(
-					'type'        => 'string',
-					'required'    => false,
-					'description' => 'Agent slug. Auto-resolved if not specified.',
-				),
+				'required'   => array( 'slug' ),
 			),
 		);
 	}
