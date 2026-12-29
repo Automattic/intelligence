@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.0.3] - 2026-12-29
+
+### Fixed
+- mark abilities that only look things up as read-only
+
 ## [2.0.2] - 2026-12-28
 
 ### Fixed
