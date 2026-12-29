@@ -508,7 +508,7 @@ class Intelligence_Wiki_Format {
 	 * REST render: markdown → HTML in the wiki REST response.
 	 *
 	 * The block editor pulls `content.raw` for the editing surface. We
-	 * provide HTML at priority 5 so the Data Machine can materialize
+	 * provide HTML at priority 5 so Data Machine can materialize
 	 * blocks for the editor. On MDI-managed sites MDI's
 	 * post-type-agnostic version of this filter has already run and
 	 * the markdown indicators below won't match — this becomes a

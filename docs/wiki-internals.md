@@ -49,7 +49,7 @@ Markdown Database Integration (optional) mirrors the same bytes to .md files
 Rules:
 
 - Keep wiki abilities markdown-native; never store a mix of blocks and markdown.
-- Convert only through Data Machine's content-format API. Intelligence does not depend on Blocks Engine or another converter directly; `tests/dependencies/no-bfb-bootstrap-dependency-smoke.php` guards this.
+- Convert only through Data Machine's content-format API. Intelligence does not depend on Blocks Engine or another converter directly; `tests/dependencies/no-bfb-bootstrap-dependency-smoke.php` keeps the retired converters out.
 - Markdown Database Integration is an optional projection, not a converter. The database stays canonical inside a live site; frontmatter only makes exported files self-contained.
 
 With Markdown Database Integration active, files mirror the hierarchy:
