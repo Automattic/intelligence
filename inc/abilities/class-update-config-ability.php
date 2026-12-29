@@ -117,20 +117,20 @@ class Intelligence_UpdateConfigAbility {
 			'requires_pipeline_opt_in' => true,
 			'description'              => 'Update Intelligence operational config — team, role, and subscriptions. Regenerates context files automatically.',
 			'parameters'               => array(
-				'team'          => array(
-					'type'        => 'string',
-					'required'    => false,
-					'description' => 'Team name (e.g., "Platform").',
-				),
-				'role'          => array(
-					'type'        => 'string',
-					'required'    => false,
-					'description' => 'Job role (e.g., "Developer").',
-				),
-				'subscriptions' => array(
-					'type'        => 'string',
-					'required'    => false,
-					'description' => 'JSON array of subscription objects, each with provider, type, and target keys.',
+				'type'       => 'object',
+				'properties' => array(
+					'team'          => array(
+						'type'        => 'string',
+						'description' => 'Team name (e.g., "Platform").',
+					),
+					'role'          => array(
+						'type'        => 'string',
+						'description' => 'Job role (e.g., "Developer").',
+					),
+					'subscriptions' => array(
+						'type'        => 'string',
+						'description' => 'JSON array of subscription objects, each with provider, type, and target keys.',
+					),
 				),
 			),
 		);

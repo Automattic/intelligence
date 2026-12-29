@@ -265,7 +265,7 @@ abstract class Intelligence_Wiki_Ability_Base {
 	 * Build the pipeline/chat tool definition from subclass config.
 	 *
 	 * Shape mirrors DM's expectations: `class` / `method` pair for the
-	 * handler, a description AI steps see, and a parameters map. The
+	 * handler, a description AI steps see, and a JSON Schema object of parameters. The
 	 * `required` list is optional — subclasses omit it when no params
 	 * are strictly mandatory.
 	 *
@@ -281,7 +281,11 @@ abstract class Intelligence_Wiki_Ability_Base {
 			'class'       => static::class,
 			'method'      => 'handle_tool_call',
 			'description' => $tool['description'] ?? '',
-			'parameters'  => array_merge( $tool['parameters'] ?? array(), self::taxonomy_properties() ),
+			'parameters'  => array(
+				'type'       => 'object',
+				'properties' => array_merge( $tool['parameters'] ?? array(), self::taxonomy_properties() ),
+				'required'   => $tool['required'] ?? array(),
+			),
 		);
 
 		$annotations = is_array( $config['annotations'] ?? null ) ? $config['annotations'] : array();
@@ -296,10 +300,6 @@ abstract class Intelligence_Wiki_Ability_Base {
 		if ( static::is_write_tool() ) {
 			$definition['mutating']                 = true;
 			$definition['requires_pipeline_opt_in'] = true;
-		}
-
-		if ( ! empty( $tool['required'] ) ) {
-			$definition['required'] = $tool['required'];
 		}
 
 		return $definition;

@@ -47,10 +47,12 @@ class Intelligence_Corpus_List_Ability {
 			'method'      => 'handle_tool_call',
 			'description' => 'List configured retrievable corpora.',
 			'parameters'  => array(
-				'agent_slug' => array(
-					'type'        => 'string',
-					'required'    => false,
-					'description' => 'Agent slug. Auto-resolved if not specified.',
+				'type'       => 'object',
+				'properties' => array(
+					'agent_slug' => array(
+						'type'        => 'string',
+						'description' => 'Agent slug. Auto-resolved if not specified.',
+					),
 				),
 			),
 		);

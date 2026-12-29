@@ -347,12 +347,12 @@ $def_tree = TestTreeVerb::get_tool_definition();
 intel_assert( TestTreeVerb::class === $def_tree['class'], 'class bound to subclass' );
 intel_assert( 'handle_tool_call' === $def_tree['method'], 'method is handle_tool_call' );
 intel_assert( 'Tree tool desc.' === $def_tree['description'], 'description carried' );
-intel_assert( isset( $def_tree['parameters']['foo'] ), 'parameters carried' );
-intel_assert( ! array_key_exists( 'required', $def_tree ), 'required omitted when not provided' );
+intel_assert( isset( $def_tree['parameters']['properties']['foo'] ), 'parameters carried as a JSON Schema object' );
+intel_assert( 'object' === $def_tree['parameters']['type'] && array() === $def_tree['parameters']['required'], 'nothing required when not provided' );
 intel_assert( 'repeatable' === ( $def_tree['runtime']['duplicate_policy'] ?? '' ), 'read-only tools are repeatable for duplicate detection' );
 
 $def_del = TestDeleteVerb::get_tool_definition();
-intel_assert( array( 'slug' ) === $def_del['required'], 'required carried when provided' );
+intel_assert( array( 'slug' ) === $def_del['parameters']['required'], 'required carried when provided' );
 intel_assert( ! isset( $def_del['runtime']['duplicate_policy'] ), 'write tools do not become repeatable by default' );
 
 // -------------------------------------------------------------------------
