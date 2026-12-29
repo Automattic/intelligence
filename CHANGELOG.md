@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.0.4] - 2026-12-29
+
+### Fixed
+- give bots the parameters of Intelligence's tools
+
 ## [2.0.3] - 2026-12-29
 
 ### Fixed
