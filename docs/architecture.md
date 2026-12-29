@@ -127,7 +127,7 @@ Use these rules when changing Intelligence:
 | Organization-specific setup, private bundles, source-specific brain policy | Companion plugins or private repositories |
 | AI loop behavior, memory store contracts, tool execution, scheduled jobs, content-format conversion | Data Machine |
 | Shell and writable-disk availability on a host | The host integration, through Intelligence's capability filters |
-| Raw HTML/markdown/block conversion internals | Block Format Bridge or html-to-blocks-converter, consumed through Data Machine |
+| Raw HTML/markdown/block conversion internals | Blocks Engine, consumed through Data Machine |
 | Persisting final WordPress content to markdown files | Markdown Database Integration |
 
 The preferred integration style is policy through generic seams: Intelligence declares a domain policy through a Data Machine or WordPress filter, and the substrate owns execution.
