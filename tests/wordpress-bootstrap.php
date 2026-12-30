@@ -21,6 +21,12 @@ tests_add_filter(
 	static function (): void {
 		$plugin_dir = dirname( __DIR__ );
 
+		if ( getenv( 'WP_MULTISITE' ) ) {
+			require_once $plugin_dir . '/inc/wiki/class-intelligence-network-wiki.php';
+			Intelligence_Network_Wiki::register( 2 );
+			return;
+		}
+
 		// Agents API is optional; tests that need a real principal skip without it.
 		$agents_api = (string) getenv( 'AGENTS_API_PATH' );
 		$agents_api = '' !== $agents_api ? $agents_api : $plugin_dir . '/.homeboy-dependencies/agents-api';

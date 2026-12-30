@@ -78,6 +78,19 @@ With `private`, the post type is registered with `public => false`, `exclude_fro
 
 Use `intelligence_private_wiki_viewable` to change who may view the private wiki (it receives the default `read_private_pages` / Intelligence read or wiki read capability decision). Use `intelligence_wiki_post_type_args` to adjust registration args.
 
+### One wiki for a multisite network
+
+On a multisite network, one site can hold the wiki that the others read. Name it with a network option, then activate Intelligence on the sites that should read it:
+
+```bash
+wp network meta update 1 intelligence_wiki_site 12   # The ID of the site that holds the wiki.
+wp plugin activate intelligence --url=https://example.com
+```
+
+On those sites Intelligence only offers `intelligence/wiki-tree` and `intelligence/wiki-read`, answered by the site that holds the wiki. That site's roles, visibility, and reader lists apply to the person asking, whatever their role on the site they ask. The other sites get no wiki, screens, or URLs of their own, and pages can't be changed through them.
+
+Without the option every site uses its own wiki. Any wiki pages a reading site already has stay in its database, out of view until the option is removed.
+
 ### Wiki readers
 
 The `intelligence_read_wiki` capability lets someone read a private wiki without the rest of Intelligence. No role has it by default; grant it to a user or role with WordPress:
