@@ -53,7 +53,7 @@ class NetworkWikiTest extends WP_UnitTestCase {
 	public function test_reads_the_pages_of_the_wiki_site(): void {
 		$this->sign_in( 'subscriber', 'editor' );
 
-		$tree = $this->run_ability( 'wiki-tree', '' )->get_data();
+		$tree = $this->run_ability( 'wiki-tree', array( 'status' => 'any' ) )->get_data();
 		self::assertSame( 'Handbook', $tree['tree'][0]['title'] );
 		self::assertSame( self::$page, $tree['tree'][0]['children'][0]['id'] );
 
@@ -65,11 +65,11 @@ class NetworkWikiTest extends WP_UnitTestCase {
 
 	public function test_the_wiki_site_decides_who_may_read(): void {
 		$this->sign_in( 'administrator', 'subscriber' );
-		self::assertSame( 403, $this->run_ability( 'wiki-tree', '' )->get_status() );
+		self::assertSame( 403, $this->run_ability( 'wiki-tree', array( 'status' => 'any' ) )->get_status() );
 		self::assertSame( 403, $this->run_ability( 'wiki-read', array( 'slug' => (string) self::$page ) )->get_status() );
 
 		$this->sign_in( 'administrator', null );
-		self::assertSame( 403, $this->run_ability( 'wiki-tree', '' )->get_status() );
+		self::assertSame( 403, $this->run_ability( 'wiki-tree', array( 'status' => 'any' ) )->get_status() );
 		self::assertSame( get_main_site_id(), get_current_blog_id() );
 	}
 
@@ -89,10 +89,10 @@ class NetworkWikiTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * @param string       $name  Ability, without its namespace.
-	 * @param array|string $input Input. An empty object reaches REST as ''.
+	 * @param string $name  Ability, without its namespace.
+	 * @param array  $input Input.
 	 */
-	private function run_ability( string $name, $input ): WP_REST_Response {
+	private function run_ability( string $name, array $input ): WP_REST_Response {
 		$request = new WP_REST_Request( 'GET', "/wp-abilities/v1/abilities/intelligence/{$name}/run" );
 		$request->set_query_params( array( 'input' => $input ) );
 		return rest_do_request( $request );
