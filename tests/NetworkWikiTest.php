@@ -15,6 +15,10 @@ class NetworkWikiTest extends WP_UnitTestCase {
 	private static int $page;
 
 	public static function wpSetUpBeforeClass( WP_UnitTest_Factory $factory ): void {
+		if ( ! is_multisite() ) {
+			return;
+		}
+
 		self::$wiki_site = $factory->blog->create();
 		update_network_option( null, Intelligence_Network_Wiki::OPTION, self::$wiki_site );
 		switch_to_blog( self::$wiki_site );
@@ -37,7 +41,17 @@ class NetworkWikiTest extends WP_UnitTestCase {
 	}
 
 	public static function wpTearDownAfterClass(): void {
-		wp_delete_site( self::$wiki_site );
+		if ( is_multisite() ) {
+			wp_delete_site( self::$wiki_site );
+		}
+	}
+
+	public function set_up(): void {
+		parent::set_up();
+
+		if ( ! is_multisite() ) {
+			self::markTestSkipped( 'Network wiki tests require multisite.' );
+		}
 	}
 
 	public function test_only_other_sites_of_the_network_read_from_the_wiki_site(): void {

@@ -23,6 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 require_once __DIR__ . '/class-search-ability.php';
 require_once __DIR__ . '/class-read-ability.php';
+require_once __DIR__ . '/class-chart-ability.php';
 require_once __DIR__ . '/class-explain-ability.php';
 require_once __DIR__ . '/class-patterns-ability.php';
 require_once __DIR__ . '/class-corpus-status-ability.php';
@@ -96,6 +97,7 @@ new Intelligence_SearchAbility();
 Intelligence_Corpus_Retrieve_Ability::register();
 Intelligence_Corpus_Retrieve_Ability::register_tool();
 new Intelligence_ReadAbility();
+Intelligence_Chart_Ability::register();
 new Intelligence_Explain_Ability();
 new Intelligence_Patterns_Ability();
 new Intelligence_CorpusStatusAbility();

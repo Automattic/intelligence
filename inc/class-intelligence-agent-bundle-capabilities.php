@@ -21,6 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 function intelligence_agent_bundle_host_capabilities( array $capabilities ): array {
 	$capabilities[] = 'intelligence/search';
 	$capabilities[] = 'intelligence/read';
+	$capabilities[] = 'intelligence/chart';
 
 	return $capabilities;
 }

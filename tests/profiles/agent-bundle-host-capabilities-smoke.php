@@ -33,9 +33,10 @@ if (
 		'existing/capability',
 		'intelligence/search',
 		'intelligence/read',
+		'intelligence/chart',
 	) !== $capabilities
 ) {
-	throw new RuntimeException( 'Intelligence must preserve existing capabilities and append canonical search/read names.' );
+	throw new RuntimeException( 'Intelligence must preserve existing capabilities and append canonical search, read and chart names.' );
 }
 
 echo "Intelligence agent bundle host capabilities passed.\n";

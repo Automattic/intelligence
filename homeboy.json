@@ -18,7 +18,7 @@
             "type": "github",
             "repo": "Extra-Chill/data-machine",
             "plugin_slug": "data-machine",
-            "revision": "3c7758b94c77212489e47c733a71135177115a2e"
+            "revision": "afbbd80dd4393cab10e31d60e82e635a9326c778"
           },
           {
             "type": "github",
@@ -27,7 +27,8 @@
             "revision": "bd52b8a1b8cb2fe1678138e162e223f3a4bdd535"
           }
         ],
-        "wordpress_runtime_php_version": "8.3"
+        "wordpress_runtime_php_version": "8.3",
+        "wordpress_test_paths": ["tests/abilities/chart-ability-smoke.php"]
       }
     }
   },
