@@ -50,6 +50,7 @@ spl_autoload_register(
 	}
 );
 
+function is_multisite(): bool { return false; }
 function get_option( string $key, $default = false ) { return $GLOBALS['intelligence_profile_options'][ $key ] ?? $default; }
 function update_option( string $key, $value, bool $_autoload = false ): bool { $GLOBALS['intelligence_profile_options'][ $key ] = $value; return true; }
 function apply_filters( string $_hook, $value ) { return $value; }

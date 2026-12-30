@@ -26,6 +26,14 @@ define( 'INTELLIGENCE_VERSION', '2.1.0' );
 define( 'INTELLIGENCE_PLUGIN_FILE', __FILE__ );
 define( 'INTELLIGENCE_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 
+// Another site of this network holds the wiki: only read it from there.
+require_once INTELLIGENCE_PLUGIN_DIR . 'inc/wiki/class-intelligence-network-wiki.php';
+$intelligence_wiki_site = Intelligence_Network_Wiki::site_id();
+if ( $intelligence_wiki_site > 0 ) {
+	Intelligence_Network_Wiki::register( $intelligence_wiki_site );
+	return;
+}
+
 // Advertise canonical Intelligence abilities to Data Machine bundle validation
 // without requiring Data Machine classes or changing Intelligence's own runtime.
 require_once INTELLIGENCE_PLUGIN_DIR . 'inc/class-intelligence-agent-bundle-capabilities.php';

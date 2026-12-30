@@ -170,3 +170,4 @@ jobs:
           wordpress-develop/vendor/bin/phpunit --bootstrap=tests/wordpress-bootstrap.php tests/WikiVisibilityTest.php
           wordpress-develop/vendor/bin/phpunit --bootstrap=tests/wordpress-bootstrap.php tests/WikiAttributionTest.php
           wordpress-develop/vendor/bin/phpunit --bootstrap=tests/wordpress-bootstrap.php tests/WikiAddDocumentTest.php
+          WP_MULTISITE=1 wordpress-develop/vendor/bin/phpunit --bootstrap=tests/wordpress-bootstrap.php tests/NetworkWikiTest.php
