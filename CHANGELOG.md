@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.1.0] - 2026-12-30
+
+### Added
+- Return a wiki article's modification time in UTC
+
 ## [2.0.4] - 2026-12-29
 
 ### Fixed
