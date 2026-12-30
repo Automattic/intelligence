@@ -514,6 +514,7 @@ class Intelligence_Wiki_Helpers {
 			'parent_title' => $parent_title,
 			'path'         => $path,
 			'modified'     => $post->post_modified,
+			'modified_gmt' => $post->post_modified_gmt,
 			'dateline'     => self::format_dateline( $post ),
 		);
 
