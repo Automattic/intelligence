@@ -155,8 +155,8 @@ final class Intelligence_Chart_Ability {
 		$format   = $input['value_format'] ?? 'number';
 		$currency = 'compact' === $format ? '' : '$';
 		// Whole amounts need no cents once the axis steps are whole too.
-		$values = array_merge( ...array_column( $chart['series'], 'values' ) );
-		$whole  = max( array_map( 'abs', $values ) ) >= 20 && ! array_filter( $values, static fn( $value ): bool => null !== $value && floor( $value ) !== (float) $value );
+		$values = array_filter( array_merge( ...array_column( $chart['series'], 'values' ) ), 'is_numeric' );
+		$whole  = max( 0, ...array_map( 'abs', $values ) ) >= 20 && ! array_filter( $values, static fn( $value ): bool => floor( $value ) !== (float) $value );
 		$style  = array(
 			'format'   => $format,
 			'currency' => $currency,
@@ -166,13 +166,13 @@ final class Intelligence_Chart_Ability {
 		if ( 1 === count( $plotted['series'] ) && empty( $input['labels'] ) ) {
 			$plotted['series'][0]['label'] = '';
 		}
-		$text = array(
+		$text   = array(
 			'type'  => 'text',
 			'color' => $color,
 			'fit'   => true,
 			'wrap'  => false,
 		);
-		$blocks   = array(
+		$blocks = array(
 			array(
 				'type'  => 'row',
 				'items' => array(
@@ -207,9 +207,9 @@ final class Intelligence_Chart_Ability {
 			foreach ( $chart['series'] as $i => $series ) {
 				$key       = 'series_' . $i;
 				$columns[] = array(
-					'key'    => $key,
-					'label'  => $series['label'],
-					'align'  => 'right',
+					'key'   => $key,
+					'label' => $series['label'],
+					'align' => 'right',
 				) + $style;
 				foreach ( $series['values'] as $j => $value ) {
 					$rows[ $j ][ $key ] = $value;
