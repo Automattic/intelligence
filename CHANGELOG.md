@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.3.0] - 2027-01-02
+
+### Added
+- Turn a data ref into a chart image
+
 ## [2.2.0] - 2026-12-30
 
 ### Added
