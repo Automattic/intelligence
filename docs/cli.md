@@ -75,7 +75,7 @@ wp intelligence patterns "flaky test" --in=github --since=30d --format=json   # 
 
 ## Chart data refs
 
-`chart` reads refs using the same sources and credentials as `read`, then draws a PNG with Data Machine's `stack` chart renderer. Use a Data Machine version with the `chart` block and PHP with GD and working FreeType. It accepts JSON with `columns` (objects with a `name`) and `rows`, `[label, value]` pairs (bare or under `data`), or a list of objects. Numeric strings count as numbers.
+`chart` reads refs using the same sources and credentials as `read`, then draws a PNG with Data Machine's `stack` chart renderer. Use a Data Machine version with the `chart` block and `private` output, and PHP with GD and working FreeType. It accepts JSON with `columns` (objects with a `name`) and `rows`, `[label, value]` pairs (bare or under `data`), or a list of objects. Numeric strings count as numbers.
 
 By default it plots every numeric column against the first text or date column. Use `--x=<column>` and `--y=<column,...>` to override; pairs use `label` and `value` as column names. For multiple refs it plots one series per ref, using the first numeric column unless you select a column, and joins on labels. Missing values stay gaps, not zeroes. ISO calendar dates sort oldest first and display as `May 2`; other labels stay in source order.
 

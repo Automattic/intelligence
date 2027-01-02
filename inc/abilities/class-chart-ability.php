@@ -118,9 +118,14 @@ final class Intelligence_Chart_Ability {
 			return new WP_Error( 'chart_renderer_unavailable', 'The chart renderer requires PHP GD with FreeType.' );
 		}
 
-		$result = self::render( $renderer, self::stack( $chart, $input, (bool) $warnings ) );
+		// Source data may be internal, so the renderer must not publish a copy.
+		$result = $renderer->execute( array(
+			'template_id' => 'stack',
+			'data'        => self::stack( $chart, $input, (bool) $warnings ),
+			'output'      => 'private',
+		) );
 		if ( is_wp_error( $result ) ) {
-			return 'template_not_found' === $result->get_error_code()
+			return in_array( $result->get_error_code(), array( 'template_not_found', 'ability_invalid_input' ), true )
 				? new WP_Error( 'chart_renderer_unavailable', 'Data Machine’s stack chart is unavailable. Update Data Machine.' )
 				: $result;
 		}
@@ -141,38 +146,6 @@ final class Intelligence_Chart_Ability {
 		) + $chart;
 	}
 
-	/** Keep the renderer's publication copy outside uploads; only return its temporary PNG. */
-	private static function render( WP_Ability $renderer, array $stack ): array|WP_Error {
-		$directory = trailingslashit( sys_get_temp_dir() ) . 'intelligence-chart-' . wp_generate_uuid4();
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- The temporary directory must be created with owner-only access.
-		if ( ! mkdir( $directory, 0700 ) ) {
-			return new WP_Error( 'chart_storage_failed', 'Could not create private chart staging.' );
-		}
-		require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
-		require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
-		$filesystem = new WP_Filesystem_Direct( null );
-		$uploads    = static function ( array $upload ) use ( $directory ): array {
-			$upload['basedir'] = $directory;
-			$upload['path']    = $directory;
-			return $upload;
-		};
-		add_filter( 'upload_dir', $uploads, PHP_INT_MAX );
-		try {
-			$result = $renderer->execute( array(
-				'template_id' => 'stack',
-				'data'        => $stack,
-			) );
-			if ( ! is_wp_error( $result ) && ! empty( $result['file_paths'][0] ) && ! $filesystem->chmod( $result['file_paths'][0], 0600 ) ) {
-				wp_delete_file( $result['file_paths'][0] );
-				return new WP_Error( 'chart_storage_failed', 'Could not protect the temporary chart image.' );
-			}
-			return $result;
-		} finally {
-			remove_filter( 'upload_dir', $uploads, PHP_INT_MAX );
-			$filesystem->rmdir( $directory, true );
-		}
-	}
-
 	/** Use the same labels and raw values for the chart, optional table and response. */
 	private static function stack( array $chart, array $input, bool $truncated ): array {
 		$light    = 'light' === ( $input['theme'] ?? 'dark' );
@@ -181,7 +154,19 @@ final class Intelligence_Chart_Ability {
 		$rule     = $light ? '#d5dee6' : '#425364';
 		$format   = $input['value_format'] ?? 'number';
 		$currency = 'compact' === $format ? '' : '$';
-		$text     = array(
+		// Whole amounts need no cents once the axis steps are whole too.
+		$values = array_merge( ...array_column( $chart['series'], 'values' ) );
+		$whole  = max( array_map( 'abs', $values ) ) >= 20 && ! array_filter( $values, static fn( $value ): bool => null !== $value && floor( $value ) !== (float) $value );
+		$style  = array(
+			'format'   => $format,
+			'currency' => $currency,
+		) + ( 'currency' === $format && $whole ? array( 'decimals' => 0 ) : array() );
+		// The title already names a lone series; an empty label keeps it out of the legend.
+		$plotted = $chart;
+		if ( 1 === count( $plotted['series'] ) && empty( $input['labels'] ) ) {
+			$plotted['series'][0]['label'] = '';
+		}
+		$text = array(
 			'type'  => 'text',
 			'color' => $color,
 			'fit'   => true,
@@ -203,14 +188,12 @@ final class Intelligence_Chart_Ability {
 				'kind'        => $input['type'] ?? 'bar',
 				'stacked'     => $input['stacked'] ?? false,
 				'height'      => 340,
-				'size'        => 18,
+				'size'        => 15,
 				'gap_before'  => 28,
-				'format'      => $format,
-				'currency'    => $currency,
 				'color'       => $color,
 				'muted_color' => $muted,
 				'rule_color'  => $rule,
-			) + $chart,
+			) + $style + $plotted,
 		);
 		if ( ! empty( $input['table'] ) ) {
 			$columns = array(
@@ -227,8 +210,7 @@ final class Intelligence_Chart_Ability {
 					'key'    => $key,
 					'label'  => $series['label'],
 					'align'  => 'right',
-					'format' => $format,
-				);
+				) + $style;
 				foreach ( $series['values'] as $j => $value ) {
 					$rows[ $j ][ $key ] = $value;
 				}
@@ -238,7 +220,6 @@ final class Intelligence_Chart_Ability {
 				'columns'     => $columns,
 				'rows'        => $rows,
 				'gap_before'  => 24,
-				'currency'    => $currency,
 				'color'       => $color,
 				'muted_color' => $muted,
 				'rule_color'  => $rule,
@@ -250,7 +231,7 @@ final class Intelligence_Chart_Ability {
 				'text'       => $input['subtitle'],
 				'color'      => $muted,
 				'size'       => 22,
-				'gap_before' => 6,
+				'gap_before' => 12,
 			) + $text;
 		}
 		if ( $truncated ) {

@@ -8,6 +8,7 @@
 use DataMachine\Abilities\Media\GDRenderer;
 
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
+require_once ABSPATH . 'wp-admin/includes/file.php';
 foreach ( array( 'data-machine/data-machine.php', 'intelligence/intelligence.php' ) as $chart_plugin ) {
 	$chart_activation = activate_plugin( $chart_plugin );
 	if ( is_wp_error( $chart_activation ) ) {
@@ -57,8 +58,11 @@ $chart_render   = static function ( array $input ) use ( $chart_ability, $chart_
 	return $result;
 };
 
+$chart_uploads   = trailingslashit( wp_upload_dir()['basedir'] );
+$chart_published = count( list_files( $chart_uploads ) ?: array() );
 $chart_result = $chart_render( array( 'ref' => 'example:daily-active' ) );
 try {
+	$chart_assert( count( list_files( $chart_uploads ) ?: array() ) === $chart_published, 'Charts of internal data must not be published to uploads.' );
 	$chart_assert( array( 'May 2', 'May 3' ) === $chart_result['labels'], 'Date labels must be shortened and ordered oldest first.' );
 	$chart_assert( array( 179, 160 ) === $chart_result['series'][0]['values'], 'Numeric strings must become numbers and follow date order.' );
 } finally {
