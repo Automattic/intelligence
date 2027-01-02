@@ -19,6 +19,9 @@ $register_chart_reads = static function (): void {
 				'example:notes'        => '{"message":"Not a table"}',
 				'example:text-only'    => '[["a","blue"],["b","green"]]',
 			);
+			if ( 'example:crowded' === $ref ) {
+				$bodies[ $ref ] = wp_json_encode( array_map( static fn( int $n ): array => array( 'Category ' . $n, $n ), range( 1, 101 ) ) );
+			}
 			if ( 'example:unreadable' === $ref ) {
 				return Intelligence_Read_Envelope::error( $ref, 'Source refused the read.' );
 			}

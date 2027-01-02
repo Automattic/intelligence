@@ -1,6 +1,6 @@
 <?php
 /**
- * Shape hydrated JSON tables for the stack chart renderer.
+ * Shape hydrated JSON tables into chart labels and series.
  *
  * @package Intelligence\Read
  */
@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class Intelligence_Chart_Data {
 
-	/** Join series on their original labels before shortening date labels for display. */
+	/** Join series on their original labels and sort ISO calendar dates. */
 	public static function shape( array $items, array $options ): array|WP_Error {
 		$labels = array();
 		$series = array();
@@ -89,7 +89,6 @@ final class Intelligence_Chart_Data {
 
 		if ( count( array_filter( $labels, array( self::class, 'is_date' ) ) ) === count( $labels ) ) {
 			asort( $labels, SORT_STRING );
-			$labels = array_map( static fn( string $date ): string => gmdate( 'M j', (int) strtotime( $date . ' UTC' ) ), $labels );
 		}
 		$keys = array_keys( $labels );
 		return array(
