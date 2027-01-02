@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.3.1] - 2027-01-02
+
+### Fixed
+- report a failed tree query instead of an empty wiki
+
 ## [2.3.0] - 2027-01-02
 
 ### Added
