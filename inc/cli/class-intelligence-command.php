@@ -826,6 +826,107 @@ class Intelligence_Command {
 	}
 
 	/**
+	 * Render tabular data refs as a PNG and print its local path.
+	 *
+	 * ## OPTIONS
+	 *
+	 * <ref>...
+	 * : One or more readable data refs.
+	 *
+	 * [--x=<column>]
+	 * : Label column. Defaults to the first text or date column.
+	 *
+	 * [--y=<columns>]
+	 * : Comma-separated numeric columns. Use one column when merging refs.
+	 *
+	 * [--labels=<names>]
+	 * : Comma-separated display names for the series.
+	 *
+	 * [--type=<type>]
+	 * : bar (default) or line.
+	 *
+	 * [--stacked]
+	 * : Stack bar series instead of grouping them.
+	 *
+	 * [--title=<text>]
+	 * : Chart title.
+	 *
+	 * [--subtitle=<text>]
+	 * : Chart subtitle.
+	 *
+	 * [--value-format=<style>]
+	 * : number (default), currency, percent, or compact.
+	 *
+	 * [--table]
+	 * : Add a data table beneath the chart.
+	 *
+	 * [--theme=<theme>]
+	 * : dark (default) or light.
+	 *
+	 * [--width=<pixels>]
+	 * : Width in pixels (default 1080).
+	 *
+	 * [--source=<slug>]
+	 * : Force dispatch to this read source.
+	 *
+	 * [--agent=<slug>]
+	 * : Agent slug. Auto-resolved if not specified.
+	 *
+	 * [--server=<key>]
+	 * : Named read context server.
+	 *
+	 * [--format=<format>]
+	 * : path (default) or json.
+	 * ---
+	 * options:
+	 *   - path
+	 *   - json
+	 * ---
+	 *
+	 * @param array $args       Positional arguments.
+	 * @param array $assoc_args Named arguments.
+	 */
+	public function chart( $args, $assoc_args ): void {
+		$input = array( 'refs' => $args );
+		foreach ( array( 'x', 'type', 'title', 'subtitle', 'theme', 'width', 'source', 'server', 'stacked', 'table', 'y', 'labels', 'value-format', 'agent' ) as $key ) {
+			if ( isset( $assoc_args[ $key ] ) ) {
+				$field           = array( 'value-format' => 'value_format', 'agent' => 'agent_slug' )[ $key ] ?? $key;
+				$input[ $field ] = in_array( $key, array( 'y', 'labels' ), true )
+					? array_map( 'trim', explode( ',', $assoc_args[ $key ] ) )
+					: $assoc_args[ $key ];
+			}
+		}
+
+		$ability = wp_get_ability( 'intelligence/chart' );
+		if ( ! $ability ) {
+			WP_CLI::error( 'The Intelligence chart ability is unavailable.' );
+			return;
+		}
+		// Like read, operator WP-CLI needs no acting user. With --user, enforce their permissions.
+		$result = Intelligence_Context_Client::without_cli_logs(
+			static function () use ( $ability, $input ) {
+				if ( get_current_user_id() ) {
+					return $ability->execute( $input );
+				}
+				$valid = $ability->validate_input( $input );
+				return is_wp_error( $valid ) ? $valid : Intelligence_Chart_Ability::execute( $input );
+			}
+		);
+		if ( is_wp_error( $result ) || empty( $result['success'] ) ) {
+			WP_CLI::error( is_wp_error( $result ) ? $result->get_error_message() : $result['error'] );
+			return;
+		}
+		if ( 'json' === ( $assoc_args['format'] ?? 'path' ) ) {
+			WP_CLI::log( (string) wp_json_encode( $result ) );
+			return;
+		}
+		foreach ( $result['warnings'] as $warning ) {
+			WP_CLI::warning( $warning );
+		}
+		WP_CLI::line( $result['path'] );
+	}
+
+	/**
 	 * Explain a provider-backed reference.
 	 *
 	 * ## OPTIONS

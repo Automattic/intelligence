@@ -8,7 +8,7 @@ On a WordPress Studio site, use `studio wp` in place of `wp`.
 
 | Command | Purpose |
 |---|---|
-| `wp intelligence` | Search, read, explain, patterns, setup, discovery, config, and sources. |
+| `wp intelligence` | Search, read, chart, explain, patterns, setup, discovery, config, and sources. |
 | `wp intelligence wiki` | Wiki article editing, navigation, structure, import, chronology, timeline, and dedupe. |
 | `wp intelligence wiki brain` | Inspect, plan, refill, and install brains. Needs Data Machine. |
 | `wp intelligence wiki graph` | View, analyze, and extract a root's knowledge graph. |
@@ -72,6 +72,41 @@ Pass `--source=<slug>` when a URL is not covered by a registered matcher.
 wp intelligence explain github:123 --source=github --adapter-context='{"include":"timeline"}'
 wp intelligence patterns "flaky test" --in=github --since=30d --format=json   # needs a configured source
 ```
+
+## Chart data refs
+
+`chart` reads refs using the same sources and credentials as `read`, then draws a PNG with Data Machine's `stack` chart renderer. Use a Data Machine version with the `chart` block and `private` output, and PHP with GD and working FreeType. It accepts JSON with `columns` (objects with a `name`) and `rows`, `[label, value]` pairs (bare or under `data`), or a list of objects. Numeric strings count as numbers.
+
+By default it plots every numeric column against the first text or date column. Use `--x=<column>` and `--y=<column,...>` to override; pairs use `label` and `value` as column names. For multiple refs it plots one series per ref, using the first numeric column unless you select a column, and joins on labels. Missing values stay gaps, not zeroes. ISO calendar dates sort oldest first and display as `May 2`; other labels stay in source order.
+
+### Examples
+
+These refs and figures are invented. To reproduce the examples on a test site, load `tests/fixtures/chart-reads.php` with WP-CLI's global `--require` flag. Use `--user` if WP-CLI has not selected an authorized user.
+
+```bash
+wp intelligence chart example:daily-active --title='Daily active users'
+```
+
+![Single-series bar chart with 179 users on May 2 and 160 on May 3.](examples/chart/single-series.png)
+
+```bash
+wp intelligence chart example:daily-active example:daily-new \
+  --title='Daily activity' --labels=Active,New --type=line --format=json
+```
+
+![Two lines showing active and new users; each line has a gap where its source lacks a date.](examples/chart/merged-refs.png)
+
+```bash
+wp intelligence chart example:visits --title='Visits by channel' \
+  --subtitle='First three days' --x=day --y=in_person,online \
+  --labels='In person,Online' --stacked --table --theme=light --width=1000
+```
+
+![Stacked bars and a table of visits by channel, with a warning that the source result was truncated.](examples/chart/stacked-table.png)
+
+Use `--value-format=number|currency|percent|compact` to change how values display (percent expects fractions). The default theme is dark and the default width is 1080 pixels. Sources that report truncation are flagged on the image and in the warnings.
+
+The command prints a local PNG path by default, with warnings on stderr. `--format=json` includes `path`, `warnings`, `labels`, and `series` (each with a `label` and `values` in label order). A chat client should upload the local file, not send the path as a link. The `intelligence/chart` ability returns the same JSON fields and uses the `intelligence/read` permission; Data Machine must also allow the caller to render images. The image is not published to WordPress uploads. Treat the PNG like the source data and delete it when no longer needed.
 
 ## Setup, config, and sources
 
