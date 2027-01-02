@@ -268,12 +268,13 @@ function apply_filters( $hook, $value, ...$args ) {
  * In-memory posts, postmeta, and timeline table.
  */
 class Intelligence_Public_Results_Test_WPDB {
-	public string $prefix   = 'wp_';
-	public string $posts    = 'wp_posts';
-	public string $postmeta = 'wp_postmeta';
-	public array $timeline  = array();
-	public int $writes      = 0;
-	private int $next_id    = 1;
+	public string $prefix     = 'wp_';
+	public string $posts      = 'wp_posts';
+	public string $postmeta   = 'wp_postmeta';
+	public string $last_error = '';
+	public array $timeline    = array();
+	public int $writes        = 0;
+	private int $next_id      = 1;
 
 	public function get_charset_collate(): string {
 		return '';

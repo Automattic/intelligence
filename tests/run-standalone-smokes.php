@@ -15,8 +15,8 @@
  *    exported as `<SLUG>_PATH` plus `HOMEBOY_WORDPRESS_DEPENDENCY_ROOTS_JSON`.
  *    An existing env value or `.homeboy-dependencies/<slug>` checkout wins;
  *    otherwise the pinned revision is fetched into a cache directory.
- *  - when `wp` is not on PATH, a pinned, checksum-verified WP-CLI phar is
- *    cached and put on PATH (the extension bundles WP-CLI the same way).
+ *  - when a working WP-CLI is not on PATH, a pinned, checksum-verified phar
+ *    is cached and put on PATH (the extension bundles WP-CLI the same way).
  *
  * Usage: php tests/run-standalone-smokes.php
  *
@@ -145,7 +145,9 @@ function intelligence_smoke_runner_dependency( $root, $slug, $repo, $revision ) 
  * @return void
  */
 function intelligence_smoke_runner_ensure_wp_cli() {
-	if ( 0 === intelligence_smoke_runner_exec( 'command -v wp >/dev/null' ) ) {
+	// A `wp` command can be a site-specific wrapper (e.g. WordPress Studio).
+	exec( 'wp cli version 2>/dev/null', $output, $status );
+	if ( 0 === $status && preg_match( '/^WP-CLI [0-9]/m', implode( "\n", $output ) ) ) {
 		return;
 	}
 

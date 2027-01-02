@@ -731,6 +731,9 @@ class Intelligence_Rest_Wiki_Controller {
 			return $denied;
 		}
 		$result = Intelligence_Wiki_Tree_Ability::execute( $input );
+		if ( ! $result['success'] ) {
+			return Intelligence_Rest_Response_Helper::error( $result['message'], 500 );
+		}
 
 		return new WP_REST_Response( array(
 			'tree'                   => $result['tree'] ?? array(),

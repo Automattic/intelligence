@@ -50,6 +50,7 @@ class Intelligence_Wiki_Tree_Ability extends Intelligence_Wiki_Ability_Base {
 				'type'       => 'object',
 				'properties' => array(
 					'success'   => array( 'type' => 'boolean' ),
+					'message'   => array( 'type' => 'string' ),
 					'roots'     => array( 'type' => 'array' ),
 					'tree'      => array( 'type' => 'array' ),
 					'tree_text' => array( 'type' => 'string' ),
@@ -78,9 +79,16 @@ class Intelligence_Wiki_Tree_Ability extends Intelligence_Wiki_Ability_Base {
 	}
 
 	public static function execute( array $input ): array {
-		$include_observations  = ! empty( $input['include_observations'] );
-		$scoped_root           = self::scoped_wiki_brain_root( $input );
-		$index                 = self::get_tree_index( $input, $include_observations, $scoped_root );
+		$include_observations = ! empty( $input['include_observations'] );
+		$scoped_root          = self::scoped_wiki_brain_root( $input );
+		$index                = self::get_tree_index( $input, $include_observations, $scoped_root );
+		if ( null === $index ) {
+			return array(
+				'success' => false,
+				'message' => __( "The wiki's pages couldn't be read.", 'intelligence' ),
+			);
+		}
+
 		$rows_by_id            = $index['rows_by_id'];
 		$children_by_parent_id = $index['children_by_parent_id'];
 		$root_id               = $index['root_id'];
@@ -158,13 +166,18 @@ class Intelligence_Wiki_Tree_Ability extends Intelligence_Wiki_Ability_Base {
 	/**
 	 * Load the minimal columns needed to render the wiki hierarchy.
 	 *
-	 * @param array $input Ability input.
-	 * @param bool  $include_observations Whether observation/calendar rows should be included.
+	 * @param array  $input                Ability input.
+	 * @param bool   $include_observations Whether observation/calendar rows should be included.
+	 * @param string $scoped_root          Root slug, or an empty string for all roots.
+	 * @return array|null Tree index, or null if any query failed.
 	 */
-	private static function get_tree_index( array $input, bool $include_observations, string $scoped_root ): array {
+	private static function get_tree_index( array $input, bool $include_observations, string $scoped_root ): ?array {
 		$root_id = 0;
 		if ( '' === $scoped_root ) {
 			$rows = self::query_tree_rows( $input, $include_observations );
+			if ( null === $rows ) {
+				return null;
+			}
 		} else {
 			$root_rows = self::query_tree_rows(
 				$input,
@@ -173,6 +186,9 @@ class Intelligence_Wiki_Tree_Ability extends Intelligence_Wiki_Ability_Base {
 				array( $scoped_root ),
 				'LIMIT 1'
 			);
+			if ( null === $root_rows ) {
+				return null;
+			}
 			if ( empty( $root_rows ) ) {
 				return array(
 					'rows_by_id'            => array(),
@@ -192,8 +208,11 @@ class Intelligence_Wiki_Tree_Ability extends Intelligence_Wiki_Ability_Base {
 					array( "p.post_parent IN ({$placeholders})" ),
 					$parent_ids
 				);
-				$rows         = array_merge( $rows, $children );
-				$parent_ids   = array_map(
+				if ( null === $children ) {
+					return null;
+				}
+				$rows       = array_merge( $rows, $children );
+				$parent_ids = array_map(
 					static fn( object $row ): int => self::normalize_tree_row( $row )['id'],
 					$children
 				);
@@ -258,6 +277,7 @@ class Intelligence_Wiki_Tree_Ability extends Intelligence_Wiki_Ability_Base {
 	 * @param array  $extra_where          Additional prepared SQL fragments.
 	 * @param array  $extra_params         Values for additional SQL fragments.
 	 * @param string $limit_sql            Optional LIMIT fragment.
+	 * @return array|null Query rows, or null if the query failed.
 	 */
 	private static function query_tree_rows(
 		array $input,
@@ -265,7 +285,7 @@ class Intelligence_Wiki_Tree_Ability extends Intelligence_Wiki_Ability_Base {
 		array $extra_where = array(),
 		array $extra_params = array(),
 		string $limit_sql = ''
-	): array {
+	): ?array {
 		global $wpdb;
 
 		$status = Intelligence_Wiki_Helpers::resolve_query_status( $input );
@@ -302,7 +322,8 @@ class Intelligence_Wiki_Tree_Ability extends Intelligence_Wiki_Ability_Base {
 			ORDER BY p.menu_order ASC, p.post_title ASC ' . $limit_sql;
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Table names are $wpdb-owned; values are prepared above.
-		return $wpdb->get_results( $wpdb->prepare( $sql, $params ) );
+		$rows = $wpdb->get_results( $wpdb->prepare( $sql, $params ) );
+		return '' === $wpdb->last_error ? $rows : null;
 	}
 
 	/**

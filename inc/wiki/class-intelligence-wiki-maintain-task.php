@@ -1282,8 +1282,7 @@ class Intelligence_Wiki_Maintain_Task extends SystemTask {
 	/**
 	 * Ask AI to decide what to do with a stub leaf.
 	 *
-	 * Returns the parsed decision array, or null when the AI call
-	 * failed and failJob() has already been called.
+	 * Returns the parsed decision array, or null after failJob() has been called.
 	 *
 	 * @param int   $jobId Job ID (for fail reporting).
 	 * @param array $stub  Stub article record from the analyzer.
@@ -1309,7 +1308,15 @@ class Intelligence_Wiki_Maintain_Task extends SystemTask {
 		$tree_response = function_exists( 'wp_get_ability' )
 			? wp_get_ability( 'intelligence/wiki-tree' )?->execute( array() )
 			: null;
-		$tree_text     = is_array( $tree_response ) ? (string) ( $tree_response['tree_text'] ?? '' ) : '';
+		if ( $tree_response instanceof \WP_Error ) {
+			$this->failJob( $jobId, $tree_response->get_error_message() );
+			return null;
+		}
+		if ( is_array( $tree_response ) && false === ( $tree_response['success'] ?? null ) ) {
+			$this->failJob( $jobId, (string) $tree_response['message'] );
+			return null;
+		}
+		$tree_text = is_array( $tree_response ) ? (string) ( $tree_response['tree_text'] ?? '' ) : '';
 
 		// post_content is raw markdown — see Intelligence_Wiki_Format.
 		$content_md = (string) $post->post_content;
