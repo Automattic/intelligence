@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.3.2] - 2027-01-02
+
+### Changed
+- delegate rendering to Data Machine
+
 ## [2.3.1] - 2027-01-02
 
 ### Fixed
