@@ -25,7 +25,7 @@ Host shell features, such as the warm stdio MCP bridge and disk-backed memory, s
 
 ## Quick start (5 minutes)
 
-These steps need only WordPress and Intelligence; no Data Machine. On a [WordPress Studio](https://developer.wordpress.com/studio/) site, run `studio wp` instead of `wp`.
+These steps need only WordPress and Intelligence; no Data Machine. On a [WordPress Studio](https://wordpress.studio/) site, run `studio wp` instead of `wp`.
 
 ```bash
 # 1. Install and activate.
