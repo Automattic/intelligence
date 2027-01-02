@@ -230,6 +230,13 @@ namespace {
 				}
 			};
 		}
+		if ( 'intelligence/wiki-tree' === $name && isset( $GLOBALS['intel_tree_response'] ) ) {
+			return new class() {
+				public function execute( array $args ): array {
+					return $GLOBALS['intel_tree_response'];
+				}
+			};
+		}
 		return null;
 	}
 
@@ -544,7 +551,7 @@ namespace {
 
 	reset_world();
 	$task = new Intelligence_Wiki_Maintain_Task();
-	$task->executeTask( 1006, array(
+	$apply_stub = array(
 		'mode'               => 'apply',
 		'kind'               => 'stub_leaf',
 		'scope_root_post_id' => 1,
@@ -557,11 +564,20 @@ namespace {
 			'parent_id'    => 10,
 			'parent_title' => 'Payments',
 		),
-	) );
+	);
+	$task->executeTask( 1006, $apply_stub );
 	$dto_apply_job = $GLOBALS['intel_completed_jobs'][1006] ?? array();
 	intel_assert( empty( $GLOBALS['intel_failed_jobs'] ), 'apply-phase AI decision accepts RequestBuilder DTO responses' );
 	intel_assert( 'keep' === ( $dto_apply_job['action'] ?? '' ), 'DTO response text is parsed into the stub decision' );
 	intel_assert( 1 === count( $GLOBALS['intel_request_builder_calls'] ), 'apply-phase stub decision called RequestBuilder once' );
+
+	reset_world();
+	$message                        = "The wiki's pages couldn't be read.";
+	$GLOBALS['intel_tree_response'] = array( 'success' => false, 'message' => $message );
+	$task                           = new Intelligence_Wiki_Maintain_Task();
+	$task->executeTask( 1007, $apply_stub );
+	intel_assert( $message === ( $GLOBALS['intel_failed_jobs'][1007] ?? null ), 'tree failure fails the maintenance job with its message' );
+	intel_assert( empty( $GLOBALS['intel_request_builder_calls'] ), 'maintenance does not ask AI to decide using a failed tree' );
 
 	echo "\n=== maintain-scope-smoke: ALL PASS ===\n";
 }

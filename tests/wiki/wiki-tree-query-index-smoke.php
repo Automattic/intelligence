@@ -65,7 +65,10 @@ function intel_assert( bool $condition, string $message ): void {
 class Intel_Wiki_Tree_Test_DB {
 	public string $posts       = 'wp_posts';
 	public string $postmeta    = 'wp_postmeta';
+	public string $last_error  = '';
 	public array $queries      = array();
+	public int $fail_on_query  = 0;
+	public bool $empty         = false;
 	private array $last_params = array();
 
 	public function prepare( string $query, array $params = array() ): string {
@@ -78,6 +81,15 @@ class Intel_Wiki_Tree_Test_DB {
 	}
 
 	public function get_results( string $query ): array {
+		$this->last_error = '';
+		if ( $this->fail_on_query === count( $this->queries ) ) {
+			$this->last_error = 'refused ORDER BY';
+			return array();
+		}
+		if ( $this->empty ) {
+			return array();
+		}
+
 		$exclude_observations = str_contains( $query, 'observation_meta' );
 		$rows                 = array(
 			$this->row( 1, 0, 'acme', 'Acme' ),
@@ -155,5 +167,34 @@ intel_assert( str_contains( $full['tree_text'], 'Other Root' ), 'full tree inclu
 intel_assert( str_contains( $full['tree_text'], 'Observation Day' ), 'include_observations preserves observation rows' );
 intel_assert( ! str_contains( $full['tree_text'], 'Orphan Topic' ), 'full tree excludes unregistered top-level articles' );
 intel_assert( 'orphan-topic' === ( $full['unregistered_top_level'][0]['slug'] ?? '' ), 'full tree reports unregistered top-level articles separately' );
+
+$failure = array(
+	'success' => false,
+	'message' => "The wiki's pages couldn't be read.",
+);
+
+$GLOBALS['wpdb']                = new Intel_Wiki_Tree_Test_DB();
+$GLOBALS['wpdb']->fail_on_query = 1;
+intel_assert( $failure === Intelligence_Wiki_Tree_Ability::execute( array() ), 'full tree query failure returns a public-safe error' );
+
+$GLOBALS['wpdb']->empty = true;
+intel_assert(
+	array(
+		'success' => true,
+		'message' => 'Wiki is empty.',
+		'roots'   => array_values( Intelligence_Wiki_Roots::all() ),
+		'tree'    => array(),
+		'count'   => 0,
+	) === Intelligence_Wiki_Tree_Ability::execute( array() ),
+	'a successful query with no rows still returns the empty wiki response'
+);
+
+$GLOBALS['intel_scoped_root'] = 'acme';
+foreach ( array( 1 => 'root lookup', 3 => 'descendant lookup' ) as $query_number => $lookup ) {
+	$GLOBALS['wpdb']                = new Intel_Wiki_Tree_Test_DB();
+	$GLOBALS['wpdb']->fail_on_query = $query_number;
+	intel_assert( $failure === Intelligence_Wiki_Tree_Ability::execute( array() ), "scoped $lookup failure returns an error instead of an empty or partial tree" );
+	intel_assert( $query_number === count( $GLOBALS['wpdb']->queries ), "scoped traversal stops on failed $lookup" );
+}
 
 echo "\nAll wiki tree query index assertions passed.\n";

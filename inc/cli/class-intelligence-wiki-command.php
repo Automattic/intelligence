@@ -855,6 +855,9 @@ class Intelligence_Wiki_Command extends Intelligence_Wiki_Cli_Extended_Commands 
 		);
 
 		$result = Intelligence_Wiki_Tree_Ability::execute( $input );
+		if ( ! $result['success'] ) {
+			WP_CLI::error( $result['message'] );
+		}
 
 		if ( 'json' === $format ) {
 			WP_CLI::log( (string) wp_json_encode( $result, JSON_PRETTY_PRINT ) );

@@ -199,12 +199,13 @@ function intel_spy_ability( string $class_name, array $response ): void {
 	}
 	eval(
 		"class {$class_name} {\n" .
+		"    public static array \$response = " . var_export( $response, true ) . ";\n" .
 		"    public static function execute( array \$input ): array {\n" .
 		"        \$GLOBALS['__dispatch_log'][] = array(\n" .
 		"            'class' => '{$class_name}',\n" .
 		"            'input' => \$input,\n" .
 		"        );\n" .
-		"        return " . var_export( $response, true ) . ";\n" .
+		"        return self::\$response;\n" .
 		"    }\n" .
 		'}'
 	);
@@ -297,10 +298,17 @@ unset( $GLOBALS['__filters']['intelligence_wiki_review_capability'] );
 // -------------------------------------------------------------------------
 echo "\n[1] GET /wiki/tree → Intelligence_Wiki_Tree_Ability (not Search)\n";
 $GLOBALS['__dispatch_log'] = array();
-Intelligence_Rest_Wiki_Controller::get_tree( new WP_REST_Request( array() ) );
-$call = intel_last_call();
+$response                  = Intelligence_Rest_Wiki_Controller::get_tree( new WP_REST_Request( array() ) );
+$call                      = intel_last_call();
 intel_assert( 'Intelligence_Wiki_Tree_Ability' === $call['class'], 'dispatched to Tree ability' );
 intel_assert( ! array_key_exists( 'action', $call['input'] ), 'no dead action key in input' );
+intel_assert( 200 === $response->status, 'empty tree remains a successful response' );
+
+$message                                  = "The wiki's pages couldn't be read.";
+Intelligence_Wiki_Tree_Ability::$response = array( 'success' => false, 'message' => $message );
+$response                                 = Intelligence_Rest_Wiki_Controller::get_tree( new WP_REST_Request( array() ) );
+intel_assert( 500 === $response->status, 'tree failure returns HTTP 500' );
+intel_assert( array( 'error' => $message ) === $response->data, 'tree failure uses the standard REST error envelope' );
 
 // -------------------------------------------------------------------------
 echo "\n[2] GET /wiki/chronology → Intelligence_Wiki_Chronology_Ability\n";
