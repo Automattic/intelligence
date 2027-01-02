@@ -75,9 +75,9 @@ wp intelligence patterns "flaky test" --in=github --since=30d --format=json   # 
 
 ## Chart data refs
 
-`chart` reads refs using the same sources and credentials as `read`, then draws a PNG with Data Machine's `stack` chart renderer. Use a Data Machine version with the `chart` block and `private` output, and PHP with GD and working FreeType. It accepts JSON with `columns` (objects with a `name`) and `rows`, `[label, value]` pairs (bare or under `data`), or a list of objects. Numeric strings count as numbers.
+`chart` reads refs using the same sources and credentials as `read`, then draws a PNG with `datamachine/render-chart`. Use Data Machine 0.325.0 or newer and PHP with GD and working FreeType. It accepts JSON with `columns` (objects with a `name`) and `rows`, `[label, value]` pairs (bare or under `data`), or a list of objects. Numeric strings count as numbers.
 
-By default it plots every numeric column against the first text or date column. Use `--x=<column>` and `--y=<column,...>` to override; pairs use `label` and `value` as column names. For multiple refs it plots one series per ref, using the first numeric column unless you select a column, and joins on labels. Missing values stay gaps, not zeroes. ISO calendar dates sort oldest first and display as `May 2`; other labels stay in source order.
+By default it plots every numeric column against the first text or date column. Use `--x=<column>` and `--y=<column,...>` to override; pairs use `label` and `value` as column names. For multiple refs it plots one series per ref, using the first numeric column unless you select a column, and joins on labels. Missing values stay gaps, not zeroes. ISO calendar dates sort oldest first. The image uses shorter dates such as `May 2`, but the ability and CLI JSON keep the full `YYYY-MM-DD` labels. Other labels stay in source order.
 
 ### Examples
 
@@ -104,7 +104,7 @@ wp intelligence chart example:visits --title='Visits by channel' \
 
 ![Stacked bars and a table of visits by channel, with a warning that the source result was truncated.](examples/chart/stacked-table.png)
 
-Use `--value-format=number|currency|percent|compact` to change how values display (percent expects fractions). The default theme is dark and the default width is 1080 pixels. Sources that report truncation are flagged on the image and in the warnings.
+Use `--value-format=number|currency|percent|compact` to change how values display (percent expects fractions). The default theme is dark and the default width is 1080 pixels. Data Machine accepts widths from 320 to 8192 pixels, up to five series, and up to 100 labels and 200 bars for a bar chart or 400 labels for a line chart. Sources that report truncation are flagged on the image and in the warnings.
 
 The command prints a local PNG path by default, with warnings on stderr. `--format=json` includes `path`, `warnings`, `labels`, and `series` (each with a `label` and `values` in label order). A chat client should upload the local file, not send the path as a link. The `intelligence/chart` ability returns the same JSON fields and uses the `intelligence/read` permission; Data Machine must also allow the caller to render images. The image is not published to WordPress uploads. Treat the PNG like the source data and delete it when no longer needed.
 

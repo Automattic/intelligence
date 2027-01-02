@@ -5,8 +5,6 @@
  * @package Intelligence\Tests
  */
 
-use DataMachine\Abilities\Media\GDRenderer;
-
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
 require_once ABSPATH . 'wp-admin/includes/file.php';
 foreach ( array( 'data-machine/data-machine.php', 'intelligence/intelligence.php' ) as $chart_plugin ) {
@@ -19,7 +17,7 @@ if ( ! wp_get_ability( 'intelligence/chart' ) ) {
 	intelligence_bootstrap();
 }
 $chart_ability = wp_get_ability( 'intelligence/chart' );
-if ( ! $chart_ability || ! wp_get_ability( 'datamachine/render-image-template' ) ) {
+if ( ! $chart_ability || ! wp_get_ability( 'datamachine/render-chart' ) ) {
 	throw new RuntimeException( 'Both real chart and render abilities must be registered.' );
 }
 require_once dirname( __DIR__ ) . '/fixtures/chart-reads.php';
@@ -49,9 +47,21 @@ $chart_assert(
 	'Read errors must pass through unchanged.'
 );
 
-// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Builds with FreeType symbols can still fail the real call.
-$chart_has_text = function_exists( 'imagettfbbox' ) && false !== @imagettfbbox( 12, 0, ( new GDRenderer() )->get_font( 'body' ), 'Example' );
-$chart_render   = static function ( array $input ) use ( $chart_ability, $chart_assert ): array {
+$chart_result = $chart_ability->execute( array( 'ref' => 'example:crowded' ) );
+$chart_assert(
+	is_wp_error( $chart_result ) && 'invalid_chart_data' === $chart_result->get_error_code() && str_contains( $chart_result->get_error_message(), 'Chart is too crowded' ),
+	'Expected Data Machine’s crowded chart error and message.'
+);
+
+$chart_render_input = array();
+$chart_capture      = static function ( string $name, array $input ) use ( &$chart_render_input ): void {
+	if ( 'datamachine/render-chart' === $name ) {
+		$chart_render_input = $input;
+	}
+};
+add_action( 'wp_before_execute_ability', $chart_capture, 10, 2 );
+
+$chart_render = static function ( array $input ) use ( $chart_ability, $chart_assert ): array {
 	$result = $chart_ability->execute( $input );
 	$chart_assert( ! is_wp_error( $result ), is_wp_error( $result ) ? $result->get_error_message() : '' );
 	$chart_assert( ! empty( $result['success'] ) && is_file( $result['path'] ), 'Expected a rendered file.' );
@@ -59,11 +69,13 @@ $chart_render   = static function ( array $input ) use ( $chart_ability, $chart_
 };
 
 $chart_uploads   = trailingslashit( wp_upload_dir()['basedir'] );
-$chart_published = count( list_files( $chart_uploads ) ?: array() );
-$chart_result = $chart_render( array( 'ref' => 'example:daily-active' ) );
+$chart_published = list_files( $chart_uploads );
+$chart_result    = $chart_render( array( 'ref' => 'example:daily-active' ) );
 try {
-	$chart_assert( count( list_files( $chart_uploads ) ?: array() ) === $chart_published, 'Charts of internal data must not be published to uploads.' );
-	$chart_assert( array( 'May 2', 'May 3' ) === $chart_result['labels'], 'Date labels must be shortened and ordered oldest first.' );
+	$chart_assert( list_files( $chart_uploads ) === $chart_published, 'Charts of internal data must not be published to uploads.' );
+	$chart_assert( array( '2026-05-02', '2026-05-03' ) === $chart_result['labels'], 'Date labels must remain full and be ordered oldest first.' );
+	$chart_assert( $chart_result['labels'] === $chart_render_input['labels'], 'Data Machine must receive the full date labels.' );
+	$chart_assert( 'value' === $chart_result['series'][0]['label'] && '' === $chart_render_input['series'][0]['label'], 'Keep the default name in the response but not the legend.' );
 	$chart_assert( array( 179, 160 ) === $chart_result['series'][0]['values'], 'Numeric strings must become numbers and follow date order.' );
 } finally {
 	wp_delete_file( $chart_result['path'] );
@@ -77,7 +89,7 @@ $chart_result = $chart_render(
 	)
 );
 try {
-	$chart_assert( array( 'May 1', 'May 2', 'May 3' ) === $chart_result['labels'], 'Expected all labels in the merged series.' );
+	$chart_assert( array( '2026-05-01', '2026-05-02', '2026-05-03' ) === $chart_result['labels'], 'Expected all full dates in the merged series.' );
 	$chart_assert( array( 'Active', 'New' ) === array_column( $chart_result['series'], 'label' ), 'Expected the supplied series names.' );
 	$chart_assert( array( array( null, 179, 160 ), array( 28, 34, null ) ) === array_column( $chart_result['series'], 'values' ), 'Missing values must stay gaps.' );
 } finally {
@@ -86,9 +98,10 @@ try {
 
 $chart_result = $chart_render(
 	array(
-		'ref'   => 'example:orders',
-		'table' => true,
-		'width' => 800,
+		'ref'    => 'example:orders',
+		'labels' => array( 'Orders' ),
+		'table'  => true,
+		'width'  => 800,
 	)
 );
 try {
@@ -97,21 +110,8 @@ try {
 	$chart_assert( in_array( 'Source result truncated: example:orders.', $chart_result['warnings'], true ), 'Expected a truncation warning.' );
 	$chart_image = imagecreatefrompng( $chart_result['path'] );
 	$chart_assert( $chart_image && 800 === imagesx( $chart_image ), 'Expected a PNG with the requested width.' );
-	if ( $chart_has_text && $chart_image ) {
-		// The amber text is used only by the truncation notice in the dark theme.
-		$chart_amber = false;
-		for ( $chart_y = 0; $chart_y < 140 && ! $chart_amber; ++$chart_y ) {
-			for ( $chart_x = 0; $chart_x < 500; ++$chart_x ) {
-				if ( 0xffcd88 === imagecolorat( $chart_image, $chart_x, $chart_y ) ) {
-					$chart_amber = true;
-					break;
-				}
-			}
-		}
-		$chart_assert( $chart_amber, 'The truncation notice must be drawn on the image.' );
-	} else {
-		echo "[SKIP] Drawn-text assertion requires working FreeType.\n";
-	}
+	$chart_assert( 'Orders' === $chart_render_input['series'][0]['label'], 'An explicitly named single series must keep its legend entry.' );
+	$chart_assert( 'Partial data: source result truncated' === $chart_render_input['note'], 'Truncation must be sent to the renderer as a note.' );
 } finally {
 	wp_delete_file( $chart_result['path'] );
 }
@@ -135,4 +135,5 @@ try {
 	wp_delete_file( $chart_result['path'] );
 }
 
+remove_action( 'wp_before_execute_ability', $chart_capture );
 echo "Chart ability behavior passed.\n";
